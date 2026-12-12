@@ -71,6 +71,7 @@ describe('the session list says what the bridge REMEMBERS', () => {
       'id',
       'location',
       'model',
+      'projectID',
       'time',
       'title',
     ]);
