@@ -1190,6 +1190,11 @@ if [ "$MODE" = "shell" ]; then
   # card is painted; under the helper-backed project load the first Enter could land while the
   # TUI was still switching to shell mode, leaving the command on screen and no `/shell` POST.
   wait_for_pane 'Shell' 'the shell-mode card' 20 || true
+  # Two Enters, measured: with the helper-backed project/completion surface the first Enter
+  # dismisses the shell-mode completion and the second submits. The first alone left the command
+  # sitting in the card with no `/shell` POST under the gate's load.
+  tmux send-keys -t "$CLIENT" Enter
+  sleep 0.5
   tmux send-keys -t "$CLIENT" Enter
   if wait_for_pane 'shellin' 'the shell output on screen' 30; then
     ok "!command rendered its output"
@@ -1601,6 +1606,9 @@ if [ "$MODE" = "shell-history" ]; then
   wait_for_pane 'Ask anything|Fake-Acp' 'the composer' 180 || fail "the TUI never became ready for input"
   tmux send-keys -t "$CLIENT" "!echo SHELLIN | tr A-Z a-z"
   sleep 1.2
+  # Same two-Enter submission as MODE=shell; the first can be consumed by shell-mode completion.
+  tmux send-keys -t "$CLIENT" Enter
+  sleep 0.5
   tmux send-keys -t "$CLIENT" Enter
   wait_for_pane 'shellin' 'the live shell output' 30 || fail "the live !command showed no output"
   save_pane shell-history-live "$(tmux capture-pane -p -t "$CLIENT")"
