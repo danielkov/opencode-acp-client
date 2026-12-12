@@ -772,7 +772,7 @@ export class BridgeServer {
         );
         return;
       }
-      if (path === '/api/project' && method === 'GET') await this.seedHelperProjects(helper);
+      if (path === '/api/project' && method === 'GET') void this.seedHelperProjects(helper);
       let override: string | undefined;
       if (path === '/api/location') {
         const current = new URL(req.url ?? '/', 'http://localhost');
@@ -883,13 +883,20 @@ export class BridgeServer {
             entry.agent !== undefined &&
             agentBindingKey(entry.agent) === agentBindingKey(binding),
         )
-        .map(([id, entry]) => ({
-          id,
-          title: entry.title ?? id,
-          location: { directory: entry.directory ?? this.options.directory },
-          model: { id: 'default', providerID: PLACEHOLDER_BACKEND },
-          time: { created: entry.createdAt ?? entry.updatedAt, updated: entry.updatedAt },
-        }));
+        .map(([id, entry]) => {
+          const directory = entry.directory ?? this.options.directory;
+          return {
+            id,
+            title: entry.title ?? id,
+            // A remembered row is filtered by the client's project selector before it is loaded.
+            // Without this field the row appears on Home but never in the project-scoped session
+            // list after a restart (measured: "Search sessions" stayed open with no selectable row).
+            projectID: projectIdFor(directory),
+            location: { directory },
+            model: { id: 'default', providerID: PLACEHOLDER_BACKEND },
+            time: { created: entry.createdAt ?? entry.updatedAt, updated: entry.updatedAt },
+          };
+        });
       const listed = [
         ...this.state.all().map((r) =>
           r.session.model

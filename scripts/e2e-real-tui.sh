@@ -1186,6 +1186,10 @@ if [ "$MODE" = "shell" ]; then
   tmux new-session -d -s "$CLIENT" -x 110 -y 34 "cd $WORK && OPENCODE_DISABLE_AUTOUPDATE=1 $OC --server $URL"
   wait_for_pane 'Ask anything|Fake-Acp' 'the composer' 180 || fail "the TUI never became ready for input"
   tmux send-keys -t "$CLIENT" "!echo SHELLIN | tr A-Z a-z"
+  # Wait for the shell-mode surface before submitting. The composer appears before the shell
+  # card is painted; under the helper-backed project load the first Enter could land while the
+  # TUI was still switching to shell mode, leaving the command on screen and no `/shell` POST.
+  wait_for_pane 'Shell' 'the shell-mode card' 20 || true
   tmux send-keys -t "$CLIENT" Enter
   if wait_for_pane 'shellin' 'the shell output on screen' 30; then
     ok "!command rendered its output"
