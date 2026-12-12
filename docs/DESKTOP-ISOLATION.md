@@ -105,7 +105,8 @@ Only routes that are machine-local and that the bridge does not implement itself
 | `/api/experimental/mcp/{server}` (+ `/connect`, `/disconnect`, `/app/call`, `/app/resource`) | PUT/DELETE/POST | sandbox MCP actions |
 | `/api/reference` | GET | sandbox reference search |
 | `/api/websearch`, `/api/websearch/provider` | POST/GET | sandbox search provider |
-| `/api/location`, `/api/project`, `/api/project/current`, `/api/worktree*` | GET/POST | this agent's helper project/worktree store (one isolated DB per agent) |
+| `/api/location`, `/api/project`, `/api/project/current`, `/api/project/{id}`, `/api/worktree*` | GET/POST/PATCH | this agent's helper project/worktree store; project settings now live with the helper |
+| `/api/location/reload` | POST | reload this helper's config/MCP; native 204 only when no helper is available |
 | `GET /` and assets | GET | the web page (outside `/api/`) |
 
 The helper is loopback-only; the bridge's password and CORS allowlist run before the proxy, and the
@@ -120,9 +121,9 @@ bridge's own `Authorization`/cookie headers are not forwarded. Path, query (incl
 | `/api/session*`, messages, prompt, permission, form, model, agent | the session/agent surface is ours; proxying would answer from opencode's own session store |
 | `/api/credential`, `/api/integration*` | empty / declared refusals; these are opencode provider auth and do not drive the ACP models |
 
-Outside a sandbox (TUI/normal service) there is no `OPENCODE_ACP_CLIENT_HELPER_CONFIG`, so
-config/plugin/MCP/reference/websearch stay native/empty — the TUI must not need a helper to start.
-All of these proxies are a **sandbox-only** rule.
+Config/plugin/MCP/reference/websearch are now always proxied to the agent's helper, not only in a
+sandbox: one helper per agent makes their runtime per-agent, while the config document remains
+intentionally shared. `GET /api/config` still replaces the helper's `info.model` with the ACP model.
 
 ## 6. What is isolated — and what is not
 

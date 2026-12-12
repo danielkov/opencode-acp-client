@@ -24,6 +24,11 @@ know what changed.
   creating/removing/refreshing worktrees are now the helper's own behavior. Config/plugin/MCP
   definitions stay shared; their runtime instances, MCP auth state and provider auth remain
   per-helper. Project/worktree/fs routes return 503 when that agent's helper is unavailable.
+- **Project settings and the rest of the local runtime are always helper-owned.** `PATCH
+  /api/project/{id}`, `/api/location/reload`, config/plugin/MCP/reference/websearch now always go
+  to the per-agent helper (not only in a desktop sandbox). `GET /api/config` keeps the ACP model by
+  replacing the helper document's `info.model`; provider auth/credential/integration remain
+  unimplemented because they are not ACP credentials.
 - **VCS is proxied to the helper.** `/api/vcs*` (status/diff/branch/base/init) now
   comes from the sandbox helper; `src/vcs.ts` and its tests are gone. TUI has no git panel, so this
   is a desktop/web-only change.

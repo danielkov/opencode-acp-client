@@ -137,6 +137,8 @@ The `server.connected` frame is the handshake; the client treats its absence as
 | `GET /api/location` | proxied to this agent's helper; **bare** `{directory, project:{id,directory,canonical}}` — *not* the envelope |
 | `GET /api/project/current` | proxied to this agent's helper |
 | `GET /api/project` | proxied to this agent's per-agent helper (seeded with the bridge's known directories) |
+| `PATCH /api/project/{projectID}` | proxied to this agent's helper (project settings) |
+| `POST /api/location/reload` | proxied to this agent's helper (native 204 fallback when no helper) |
 | `GET /api/vcs` | proxied to this agent's helper: `{location, data:{branch:{current, default}}}` |
 | `GET /api/worktree`, `/api/worktree/refresh` | proxied to this agent's helper |
 

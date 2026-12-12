@@ -759,6 +759,13 @@ export class BridgeServer {
     if (BridgeServer.isLocalProxyRoute(path)) {
       const helper = await this.webProxyBase();
       if (!helper) {
+        // `/reload` has a declared 204 and no state to reload without a helper; keep the honest
+        // no-op instead of turning a missing helper into UnexpectedStatus after the toast.
+        if (path === '/api/location/reload' && method === 'POST') {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
         // No native filesystem exists in this product any more: fs/PTY are the helper's. Say so
         // plainly instead of silently falling back to a second implementation.
         res.writeHead(503, { 'content-type': 'application/json' });
@@ -789,14 +796,14 @@ export class BridgeServer {
     // (`OPENCODE_ACP_CLIENT_HELPER_CONFIG`). Config and plugin management are therefore sandbox
     // state, not agent state: proxy them to the same helper the desktop reads. Outside a sandbox
     // (TUI/normal service) they stay native — the TUI must not need a helper to start.
-    if (this.isSandboxConfigRoute(path, method)) {
+    if (this.isHelperConfigRoute(path, method)) {
       const helper = await this.webProxyBase();
       if (helper) {
         if (path === '/api/config' && method === 'GET') {
           // Read + merge: the helper's config document carries the sandbox's theme/plugins/etc., but
           // its `info.model` is an opencode model; the desktop would then send that model to OUR
           // bridge. Keep everything else, replace/omit the model with the ACP catalog's.
-          if (await this.proxySandboxConfig(helper, res)) return;
+          if (await this.proxyHelperConfig(helper, res)) return;
         } else {
           await this.proxyLocal(req, res, helper);
           return;
@@ -1939,12 +1946,12 @@ export class BridgeServer {
   ].join('\n');
 
   /**
-   * Local opencode features that belong to the sandbox when one is active: config/plugins, MCP,
-   * reference search and websearch. They read/write the same sandbox profile the desktop and the
-   * helper use. Agent/session/model/project routes are deliberately absent — they are this bridge's.
+   * Local opencode runtime features that belong to this agent's helper: config/plugins, MCP,
+   * reference search and websearch. With one helper per agent these are no longer shared across
+   * agents; config remains the one intentionally shared document. Agent/session/model routes are
+   * deliberately absent — those are this bridge's ACP surface.
    */
-  private isSandboxConfigRoute(path: string, method: string): boolean {
-    if (!process.env['OPENCODE_ACP_CLIENT_HELPER_CONFIG']) return false;
+  private isHelperConfigRoute(path: string, method: string): boolean {
     return (
       (path === '/api/config' && method === 'GET') ||
       (path === '/api/config/shell' && method === 'GET') ||
@@ -1963,11 +1970,11 @@ export class BridgeServer {
   }
 
   /**
-   * Proxy `GET /api/config`, keeping the sandbox document but replacing its model with ours.
+   * Proxy `GET /api/config`, keeping the helper document but replacing its model with ours.
    *
    * Returns false when the helper did not answer, so the caller falls back to the native document.
    */
-  private async proxySandboxConfig(helper: string, res: http.ServerResponse): Promise<boolean> {
+  private async proxyHelperConfig(helper: string, res: http.ServerResponse): Promise<boolean> {
     try {
       const target = new URL('/api/config', helper);
       const authorization = BridgeServer.helperAuthorization(target);
@@ -2015,6 +2022,8 @@ export class BridgeServer {
       path === '/api/location' ||
       path === '/api/project' ||
       path === '/api/project/current' ||
+      /^\/api\/project\/[^/]+(?:\/.*)?$/.test(path) ||
+      path === '/api/location/reload' ||
       path === '/api/worktree' ||
       path.startsWith('/api/worktree/')
     ) {

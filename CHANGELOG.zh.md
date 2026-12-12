@@ -20,6 +20,10 @@
   不再有第二套 project registry 或 ID 映射。添加项目、项目列表、worktree 创建/删除/refresh 都是
   helper 自己的行为。plugin/MCP 的定义共享，但运行时、MCP 认证状态和 provider auth 按 helper 独立。
   helper 不可用时 project/worktree/fs 返回 503。
+- **项目设置和本地运行时始终归 helper。** `PATCH /api/project/{id}`、`/api/location/reload`、
+  config/plugin/MCP/reference/websearch 现在始终代理到 per-agent helper（不再只在 desktop
+  sandbox）。`GET /api/config` 仍用 ACP 模型替换 helper 文档里的 `info.model`；
+  provider auth/credential/integration 仍不实现，因为它们不是 ACP 凭证。
 - **VCS 代理到 helper。** `/api/vcs*`（status/diff/branch/base/init）由 sandbox helper 提供，
   `src/vcs.ts` 及其测试删除；TUI 没有 git 面板，所以只影响 desktop/web。
 - **helper 状态按所有者分目录。** 每个 service helper 使用

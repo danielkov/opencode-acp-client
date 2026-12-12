@@ -103,6 +103,8 @@ data: {"id":"evt_connected","type":"server.connected","data":{}}\n\n
 | `GET /api/location` | **裸的** `{directory, project:{id,directory,canonical}}` —— *不是*信封 |
 | `GET /api/project/current` | `{id, directory}` |
 | `GET /api/project` | 代理到该 agent 的 helper（用桥已知目录做一次 seed） |
+| `PATCH /api/project/{projectID}` | 代理到该 agent 的 helper（项目设置） |
+| `POST /api/location/reload` | 代理到该 agent 的 helper（helper 不可用时 native 204） |
 | `GET /api/vcs` | `{location, data:{branch:{current, default}}}` |
 | `GET /api/worktree`、`/api/worktree/refresh` | 代理到该 agent 的 helper |
 

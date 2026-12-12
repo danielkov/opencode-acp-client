@@ -1,7 +1,6 @@
 /**
- * In a `desktop --root` sandbox, config and plugin management belong to the sandbox: the desktop
- * and the helper read the same config directory, so these routes go to the helper instead of the
- * bridge's native stubs. Outside a sandbox they stay native.
+ * Config and plugin management belong to this agent's helper now. Config is still the one
+ * intentionally shared document; runtime plugin/MCP state is per helper.
  */
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -103,7 +102,6 @@ afterEach(async () => {
 
 describe('sandbox config and plugins', () => {
   it('reads the sandbox config document but keeps the ACP model choice', async () => {
-    vi.stubEnv('OPENCODE_ACP_CLIENT_HELPER_CONFIG', '/sandbox/config');
     const base = await bridge(await helper());
     const response = await fetch(`${base}/api/config`);
     expect(response.status).toBe(200);
@@ -118,7 +116,6 @@ describe('sandbox config and plugins', () => {
   });
 
   it('takes the shell list and plugin list from the helper', async () => {
-    vi.stubEnv('OPENCODE_ACP_CLIENT_HELPER_CONFIG', '/sandbox/config');
     const base = await bridge(await helper());
     const shells = (await (await fetch(`${base}/api/config/shell`)).json()) as unknown[];
     expect(shells).toEqual([{ name: 'sandbox-shell' }]);
@@ -127,7 +124,6 @@ describe('sandbox config and plugins', () => {
   });
 
   it('forwards config writes and plugin checks with their bodies intact', async () => {
-    vi.stubEnv('OPENCODE_ACP_CLIENT_HELPER_CONFIG', '/sandbox/config');
     const base = await bridge(await helper());
     const patched = await fetch(`${base}/api/experimental/config`, {
       method: 'PATCH',
@@ -140,7 +136,6 @@ describe('sandbox config and plugins', () => {
   });
 
   it('proxies MCP, reference and websearch to the same sandbox helper', async () => {
-    vi.stubEnv('OPENCODE_ACP_CLIENT_HELPER_CONFIG', '/sandbox/config');
     const base = await bridge(await helper());
     const mcp = (await (await fetch(`${base}/api/mcp`)).json()) as { data: Array<{ name: string }> };
     expect(mcp.data[0]?.name).toBe('sandbox-mcp');
@@ -154,9 +149,9 @@ describe('sandbox config and plugins', () => {
     expect(await connected.json()).toEqual({ connected: 'sandbox' });
   });
 
-  it('stays native outside a sandbox, even when a helper is configured', async () => {
+  it('uses the helper for plugin/config outside a sandbox too', async () => {
     const base = await bridge(await helper());
-    const plugins = (await (await fetch(`${base}/api/plugin`)).json()) as { data?: unknown[] };
-    expect(plugins.data).toEqual([]);
+    const plugins = (await (await fetch(`${base}/api/plugin`)).json()) as Array<{ name: string }>;
+    expect(plugins).toEqual([{ name: 'sandbox-plugin' }]);
   });
 });

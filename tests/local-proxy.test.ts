@@ -84,6 +84,45 @@ async function helper(): Promise<string> {
       ]);
       return;
     }
+    if (/^\/api\/project\/[^/]+$/.test(url.pathname)) {
+      reply({ patched: true, method: req.method, seen: req.url });
+      return;
+    }
+    if (url.pathname === '/api/location/reload') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (url.pathname === '/api/config') {
+      reply([
+        {
+          type: 'document',
+          path: '/work/opencode.json',
+          info: { model: { providerID: 'opencode', model: 'helper-model' }, theme: 'dark' },
+        },
+      ]);
+      return;
+    }
+    if (url.pathname === '/api/config/shell') {
+      reply([{ name: 'zsh', path: '/bin/zsh' }]);
+      return;
+    }
+    if (url.pathname === '/api/plugin') {
+      reply([{ id: 'helper-plugin' }]);
+      return;
+    }
+    if (url.pathname === '/api/mcp') {
+      reply({ helperMcp: true });
+      return;
+    }
+    if (url.pathname === '/api/reference') {
+      reply({ data: [{ title: 'helper-reference' }] });
+      return;
+    }
+    if (url.pathname === '/api/websearch/provider') {
+      reply({ provider: 'helper-search' });
+      return;
+    }
     if (url.pathname === '/api/worktree') {
       reply([{ directory: '/work/wt', seen: req.url }]);
       return;
@@ -182,6 +221,42 @@ describe('local-machine routes proxy to the helper', () => {
     const list = (await projects.json()) as Array<{ id: string; seen: string }>;
     expect(list[0]?.id).toBe('helper-project-id');
     expect(list[0]?.seen).toBe('/api/project');
+  });
+
+  it('proxies project settings and reload to the helper', async () => {
+    const base = await bridge(await helper());
+    const patched = await fetch(`${base}/api/project/helper-project-id`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'renamed' }),
+    });
+    expect(patched.status).toBe(200);
+    expect(((await patched.json()) as { patched?: boolean }).patched).toBe(true);
+    const reload = await fetch(`${base}/api/location/reload`, { method: 'POST' });
+    expect(reload.status).toBe(204);
+  });
+
+  it('proxies config/plugin/MCP/reference and replaces the helper model', async () => {
+    const base = await bridge(await helper());
+    const config = (await (await fetch(`${base}/api/config`)).json()) as Array<{
+      info?: Record<string, unknown>;
+    }>;
+    expect(config[0]?.info?.['theme']).toBe('dark');
+    expect(config[0]?.info?.['model']).toBeUndefined();
+    expect((await (await fetch(`${base}/api/config/shell`)).json()) as unknown[]).toEqual([
+      { name: 'zsh', path: '/bin/zsh' },
+    ]);
+    expect(((await (await fetch(`${base}/api/plugin`)).json()) as Array<{ id: string }>)[0]?.id).toBe(
+      'helper-plugin',
+    );
+    expect(await (await fetch(`${base}/api/mcp`)).json()).toEqual({ helperMcp: true });
+    expect(
+      ((await (await fetch(`${base}/api/reference`)).json()) as { data: Array<{ title: string }> }).data[0]
+        ?.title,
+    ).toBe('helper-reference');
+    expect(await (await fetch(`${base}/api/websearch/provider`)).json()).toEqual({
+      provider: 'helper-search',
+    });
   });
 
   it('proxies vcs to the helper', async () => {
