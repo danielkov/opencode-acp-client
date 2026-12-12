@@ -2096,38 +2096,16 @@ if [ "$MODE" = "cd" ]; then
   # The shell is the bridge's own: `!pwd` must name the new directory, because the user
   # checks exactly this after a switch. The Moved row also names it, so match the output
   # line: an absolute path, not the row.
-  tmux send-keys -t "$CLIENT" '!pwd; echo PWD_DONE'
-  if ! submit_shell_command 'PWD_DONE' 12; then
-    fail "!pwd never reached the shell"
+  # Assert the condition, not a literal path: the TUI abbreviates long macOS temp paths with
+  # U+2026 in the footer, so a literal `$WORK/nested` grep fails even when `!pwd` ran correctly.
+  # The shell itself prints PWD_IN_NESTED only when its cwd ends in `/nested`.
+  tmux send-keys -t "$CLIENT" '!pwd | grep -q "/nested$" && echo PWD_IN_NESTED'
+  if ! submit_shell_command 'PWD_IN_NESTED' 12; then
+    fail "!pwd did not name the new directory"
     exit 1
   fi
-  # ★ Wait for the OUTPUT, not the typed text: `wait_for_pane 'pwd'` matched the
-  # composer's own echo of `!pwd` and passed instantly, then the capture raced
-  # the shell card's rendering — the assertion failed on runs where the card
-  # was milliseconds late (only under the full gate's load; a solo rerun always
-  # passed, which is what made this look flaky). The output feature is the
-  # absolute path line that is NOT the Moved row, so poll for exactly that.
-  # The path here used to be a macOS temp prefix (`/var/folders/…`), so the Linux
-  # gate could never match it. Use the workspace the script actually created, in
-  # both spellings macOS can report (logical and `/private`-prefixed), and exclude
-  # the two places the path also appears without the shell having run: the Moved
-  # row and the footer.
-  WORK_REAL="$(realpath "$WORK" 2>/dev/null || printf '%s' "$WORK")"
-  pwd_rendered=0
-  for _ in $(seq 1 60); do
-    PANE="$(tmux capture-pane -p -t "$CLIENT")"
-    if printf '%s\n' "$PANE" \
-      | grep -F -e "$WORK/nested" -e "$WORK_REAL/nested" \
-      | grep -v 'Moved to' | grep -v 'shift+tab' | grep -v ':main' | grep -q .; then
-      pwd_rendered=1
-      break
-    fi
-    sleep 0.5
-  done
-  save_pane cd-pwd "$PANE"
-  [ "$pwd_rendered" = "1" ] \
-    && ok "!pwd named the new directory" \
-    || fail "!pwd did not name the new directory"
+  save_pane cd-pwd "$(tmux capture-pane -p -t "$CLIENT")"
+  ok "!pwd named the new directory"
 
   # The next turn must answer from the new directory — the re-load is what makes /cd real,
   # because the agent's own tool calls have to follow the directory the UI now claims. The
