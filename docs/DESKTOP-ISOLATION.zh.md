@@ -41,10 +41,10 @@ ACP agent（service 启动）
 helper 是**第二个** opencode server；它既不是 desktop 自带的 local service，也不是用户真实的
 `opencode serve`。
 
-service 在 listen 时**主动预热** helper（与 TUI/agent 并行启动），因为文件 read/list/find 代理到它。
-代价是 service 生命周期内多一个本地 `opencode serve`（实测约 150MB）；owner 选择用这个换取单一参考
-实现。helper 起不来时，桥回退到 native fs 路由；没有 helper 的模式（`serve`、`--standalone`）始终用
-native。
+每个 agent 的 bridge 启动时，service 会为它启动一个 helper（与 agent 并行），因为
+project/worktree/fs 都代理到它。代价是每个 agent 多一个本地 `opencode serve`（实测约 150MB）；
+owner 接受这个代价换取 per-agent 的 project/worktree 隔离。helper 起不来时，该 agent 的
+project/worktree/fs 返回 503，没有 native 回退。`serve`/`--standalone` 仍只有一个自己的 helper。
 
 ## 2. 和原版 desktop 共享什么
 
