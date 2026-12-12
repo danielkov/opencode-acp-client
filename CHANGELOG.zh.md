@@ -13,18 +13,19 @@
 - **`service stop` 不再把 Linux 僵尸进程当成活着的服务。** 在 PID 1 不回收孤儿的容器上
   （在 5090 机器上实测），服务其实已死、注册也已删除，但 `kill(pid, 0)` 仍回答“存在”；
   `isAlive` 现在读 `/proc` 的进程状态，把 `Z` 当作已退出。
-- **Worktree 保持 native 空实现。** `/api/worktree` 返回 `[]`，refresh 返回 204，不再代理：helper
-  的该路由用它自己的 project ID，而客户端传的是我们的 project ID，转发必然 404。
+- **每个 agent 一个 helper；project 与 worktree 都由 helper 拥有。** service 为每个 agent 启动独立的
+  `opencode serve`，`state/data/cache`（包括 `opencode.db` 和 worktree 存储）隔离，config 共享。
+  `/api/location`、`/api/project`、`/api/project/current`、`/api/worktree*` 直接代理到该 agent 的
+  helper；project ID 使用 opencode 的确定性 `sha1("directory:" + canonical)`，session 也用同一套 ID，
+  不再有第二套 project registry 或 ID 映射。添加项目、项目列表、worktree 创建/删除/refresh 都是
+  helper 自己的行为。plugin/MCP 的定义共享，但运行时、MCP 认证状态和 provider auth 按 helper 独立。
+  helper 不可用时 project/worktree/fs 返回 503。
 - **VCS 代理到 helper。** `/api/vcs*`（status/diff/branch/base/init）由 sandbox helper 提供，
   `src/vcs.ts` 及其测试删除；TUI 没有 git 面板，所以只影响 desktop/web。
-- **“添加项目”会记住没有会话的目录。** web UI 先通过 `GET /api/location` 注册目录，再刷新
-  `/api/project`；后者之前只认识 session/map 里的目录，所以新打开的空项目不会出现在侧栏。现在
-  `/api/location` 解析到的目录会按 agent 存到 session map 旁的 `projects/`，并在 `/api/project`
-  中返回，重启后仍然存在。
-- **helper 状态按所有者分目录。** service helper 使用
-  `<state>/opencode/service/{state,data,cache}`；`serve`/`--standalone` helper 使用
-  `<state>/opencode/standalone-<pid>/{state,data,cache}`。两者不再共享 `opencode.db`、认证、锁或
-  缓存（config 仍共享，除非设置了 sandbox config root）。
+- **helper 状态按所有者分目录。** 每个 service helper 使用
+  `<state>/opencode/agents/<agent-hash>/{state,data,cache}`；`serve`/`--standalone` helper 使用
+  `<state>/opencode/standalone-<pid>/{state,data,cache}`。它们不再共享 `opencode.db`、project/worktree
+  存储、认证、锁或缓存（config 仍共享，除非设置了 sandbox config root）。
 - **`--web-proxy` 从 CLI 移除。** `serve`/`--standalone` 自己启动 helper，service bridge 向 service
   要；内部的 `BridgeServer.webProxy` 选项保留给单测注入。`scripts/e2e-web.mjs` 改为走正常的自动 helper
   路径（16 项检查，仍覆盖页面/API/认证/fs）。`--web-password` 保留为内部/高级参数。

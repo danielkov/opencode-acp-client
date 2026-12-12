@@ -57,7 +57,7 @@ export function modelValueParts(value: string): { providerID?: string; modelID: 
 
 import http from 'node:http';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
@@ -436,6 +436,7 @@ export class BridgeServer {
    * (so a broken helper does not cost a service round trip on every asset).
    */
   private resolvedWebProxy: string | null | undefined;
+  private helperSeeded = false;
   /** Upgraded PTY sockets, so `close()` does not wait on a terminal that is still open. */
   private readonly upgradeSockets = new Set<import('node:stream').Duplex>();
 
@@ -453,14 +454,6 @@ export class BridgeServer {
     this.options = { ...options, directory: normaliseSeparators(options.directory) };
     this.clientVersion = options.clientVersion ?? CLIENT_VERSION_HINT;
     this.sessionMap = new SessionMap((line) => this.log(line));
-    this.projectRegistryPath = join(
-      dirname(this.sessionMap.path),
-      'projects',
-      `${createHash('sha256')
-        .update(agentBindingKey(this.agentBinding()))
-        .digest('hex')
-        .slice(0, 16)}.json`,
-    );
     this.hub = new SseHub();
     this.log = options.onLog ?? ((line) => process.stderr.write(`${line}\n`));
   }
@@ -505,60 +498,6 @@ export class BridgeServer {
    * empty tab with nothing on screen explaining why. The session map records the binding, and
    * a restored tab is reattached with ITS agent instead.
    */
-  /**
-   * Directories the client explicitly opened as projects. The web UI's "Add project" resolves a
-   * directory through `GET /api/location` and then refreshes `/api/project`; a directory with no
-   * session is otherwise invisible here, so the picker closed with no new row. Persist per agent
-   * under the session-map directory; the project id is derived from the canonical path.
-   */
-  private rememberedProjectDirectories(): Set<string> {
-    if (this.projectRegistryDirectories) return this.projectRegistryDirectories;
-    const directories = new Set<string>();
-    try {
-      if (existsSync(this.projectRegistryPath)) {
-        const parsed = JSON.parse(readFileSync(this.projectRegistryPath, 'utf8')) as {
-          directories?: unknown;
-        };
-        if (Array.isArray(parsed.directories)) {
-          for (const directory of parsed.directories) {
-            if (typeof directory === 'string' && directory.length > 0) directories.add(directory);
-          }
-        }
-      }
-    } catch (error) {
-      this.log(`[bridge] could not read the project registry: ${String(error)}`);
-    }
-    this.projectRegistryDirectories = directories;
-    return directories;
-  }
-
-  private rememberProjectDirectory(directory: string): void {
-    let canonical: string;
-    try {
-      const info = statSync(directory);
-      if (!info.isDirectory()) return;
-      canonical = canonicalPath(directory);
-    } catch {
-      return;
-    }
-    const directories = this.rememberedProjectDirectories();
-    if (directories.has(canonical)) return;
-    directories.add(canonical);
-    try {
-      mkdirSync(dirname(this.projectRegistryPath), { recursive: true });
-      const temporary = `${this.projectRegistryPath}.${process.pid}.tmp`;
-      writeFileSync(
-        temporary,
-        `${JSON.stringify({ directories: [...directories].sort() }, null, 2)}\n`,
-        { mode: 0o600 },
-      );
-      renameSync(temporary, this.projectRegistryPath);
-      this.log(`[bridge] remembered project directory ${canonical}`);
-    } catch (error) {
-      this.log(`[bridge] could not persist the project registry: ${String(error)}`);
-    }
-  }
-
   private agentBinding(): AgentBinding {
     return {
       command: this.options.typedCommand ?? this.options.command,
@@ -833,7 +772,16 @@ export class BridgeServer {
         );
         return;
       }
-      await this.proxyLocal(req, res, helper);
+      if (path === '/api/project' && method === 'GET') await this.seedHelperProjects(helper);
+      let override: string | undefined;
+      if (path === '/api/location') {
+        const current = new URL(req.url ?? '/', 'http://localhost');
+        if (!current.searchParams.has('location[directory]')) {
+          current.searchParams.set('location[directory]', this.options.directory);
+          override = `${current.pathname}${current.search}`;
+        }
+      }
+      await this.proxyLocal(req, res, helper, override);
       return;
     }
 
@@ -1419,27 +1367,6 @@ export class BridgeServer {
       noContent();
       return;
     }
-    if (path === '/api/location') {
-      // The rich location for the workspace being asked about, not necessarily ours:
-      // the client keys its per-workspace state off this directory. A GET is also how the web
-      // UI's "Add project" registers a directory; remember it here (and only here) so the
-      // immediately following `/api/project` can include a directory with no session yet.
-      const dir = envelopeDirectory;
-      if (method === 'GET') this.rememberProjectDirectory(dir);
-      json({
-        directory: dir,
-        project: {
-          // ★ `Location.PublicInfo.project` is its own inline object and it REQUIRES exactly
-          // `id`, `directory`, `canonical` — which is why this trio stays. `worktree` and `expanded`
-          // were added here by `90d3282` ("give the project routes what desktop needs"), the schema
-          // has neither, and the desktop ships on its own branch, so they are gone.
-          id: dir === this.location.directory ? this.location.project.id : projectIdFor(dir),
-          directory: dir,
-          canonical: dir,
-        },
-      });
-      return;
-    }
     if (path === '/api/plugin') {
       located([]);
       return;
@@ -1886,81 +1813,6 @@ export class BridgeServer {
       json([]);
       return;
     }
-    if (path === '/api/project/current') {
-      json({ id: this.location.project.id, directory: this.options.directory });
-      return;
-    }
-    if (path === '/api/project') {
-      // ★ The client builds its sidebar from THIS list and only then asks for sessions. Answering
-      // `[]` while `/api/session` happily returns sessions meant a client that trusts this route
-      // showed no project, never sent `GET /api/session`, and therefore listed no conversation —
-      // measured on opencode desktop, which asked for `/api/project`, `/api/location` and
-      // `/api/vcs` and then stopped. Derive the list from the sessions we actually hold (plus the
-      // launch directory), deduplicated by directory, in the same shape `location.project` uses.
-      // ★ Every directory the map remembers, not just the ones with a session in memory.
-      // The desktop keeps its own `selection.directory`; if the list it is given does not contain
-      // that directory it shows NOTHING — the whole project tree, not only the missing row — even
-      // though every request succeeds. Measured: the bridge answered `/api/project` with `charon`
-      // alone (the only directory with a live session), the desktop was still remembering
-      // `l4_benchmark` from an earlier pick, and the sidebar stayed empty until the project was
-      // selected again by hand. The map has rows for every directory this agent has ever run in,
-      // so it is the honest list to offer.
-      const directories = new Set<string>([this.options.directory]);
-      for (const record of this.state.all()) {
-        if (record.directory) directories.add(record.directory);
-      }
-      // ★ Only rows written by THIS agent. The map is shared by every agent on the machine, and a
-      // dsh workspace has no business appearing in an opencode tab's project tree — the same reason
-      // a restore refuses an entry that names a different agent.
-      const binding = this.agentBinding();
-      for (const [, entry] of this.sessionMap.entries()) {
-        if (!entry.directory) continue;
-        if (entry.agent && (entry.agent.command !== binding.command || entry.agent.args.join('\u0000') !== binding.args.join('\u0000'))) {
-          continue;
-        }
-        directories.add(entry.directory);
-      }
-      // A directory opened with "Add project" may have no session yet. It is remembered per agent
-      // under the session-map directory, so it survives a service restart.
-      for (const directory of this.rememberedProjectDirectories()) directories.add(directory);
-      json(
-        [...directories].sort().map((directory) => ({
-          id: projectIdFor(directory),
-          // ★ The published `Project` schema, and nothing else: `id`, `canonical`, `sandboxes`,
-          // `time`. `directory`/`worktree`/`expanded` were added here by `90d3282` for the desktop
-          // and the schema has none of them — that work ships on its own branch, so they are gone.
-          // If the desktop needs them back, they arrive together with the desktop, and the spec
-          // check's ALLOWED table gains an entry that says why.
-          canonical: directory,
-          // ★ `Project` in the published spec REQUIRES `sandboxes` (`string[]`) and `time`
-          // (`{created, updated, active}`); the desktop reads them without a guard. Missing
-          // `sandboxes` crashed it on startup with
-          //   TypeError: Cannot read properties of undefined (reading 'some')
-          //     at [as forDirectory]  — `v().find(e => … || e.sandboxes.some(…)`
-          // (renderer bundle `main-*.js`, the `forDirectory` helper), and the click that follows
-          // does nothing. The desktop's own type is `Partial<Project> & { worktree: string }`, so
-          // TypeScript never warned; only the running app did. An ACP bridge has no sandboxes — a
-          // session runs in one directory — so the honest value is an empty list.
-          sandboxes: [] as string[],
-          time: { created: 0, updated: 0, active: 0 },
-        })),
-      );
-      return;
-    }
-    if (path === '/api/worktree') {
-      if (method === 'GET') {
-        // The bridge has no managed worktrees. The helper's `/api/worktree` is keyed by the
-        // HELPER's project ID, while this client asks with OUR project ID (`proj_…` derived from
-        // the canonical directory), so forwarding it always 404'd in the project-detail page.
-        // Answer the honest empty list instead; `/api/worktree/refresh` is a no-op 204.
-        json([]);
-      } else noContent();
-      return;
-    }
-    if (path === '/api/worktree/refresh') {
-      noContent();
-      return;
-    }
     if (path === '/api/experimental/migration/v1') {
       json({ status: 'completed' });
       return;
@@ -2150,6 +2002,17 @@ export class BridgeServer {
 
   /** Paths whose state is the MACHINE, not this bridge's sessions: safe to hand to opencode's server. */
   private static isLocalProxyRoute(path: string): boolean {
+    // 0.5: project/worktree identity belongs to the per-agent helper. The bridge no longer
+    // derives a second project list or worktree state; these are routed before any native handler.
+    if (
+      path === '/api/location' ||
+      path === '/api/project' ||
+      path === '/api/project/current' ||
+      path === '/api/worktree' ||
+      path.startsWith('/api/worktree/')
+    ) {
+      return true;
+    }
     // ★ Only routes this bridge does NOT implement. `fs/list`, `fs/find` and the whole `shell`
     // surface are already ours (the TUI's file picker and `!command` run on them), so proxying them
     // would replace a working, session-aware implementation with opencode's — the regression the
@@ -2162,6 +2025,75 @@ export class BridgeServer {
         path,
       )
     );
+  }
+
+  /** The directories this bridge has seen; used to seed a fresh per-agent helper project store. */
+  private projectDirectoriesForSeed(): string[] {
+    const directories = new Set<string>([this.options.directory]);
+    for (const record of this.state.all()) {
+      if (record.directory) directories.add(record.directory);
+    }
+    const binding = this.agentBinding();
+    for (const [, entry] of this.sessionMap.entries()) {
+      if (!entry.directory) continue;
+      if (
+        entry.agent &&
+        (entry.agent.command !== binding.command ||
+          entry.agent.args.join('\u0000') !== binding.args.join('\u0000'))
+      ) {
+        continue;
+      }
+      directories.add(entry.directory);
+    }
+    // Carry over empty projects opened before 0.5 moved the project store into the helper.
+    try {
+      const legacy = join(
+        dirname(this.sessionMap.path),
+        'projects',
+        `${createHash('sha256')
+          .update(agentBindingKey(binding))
+          .digest('hex')
+          .slice(0, 16)}.json`,
+      );
+      if (existsSync(legacy)) {
+        const parsed = JSON.parse(readFileSync(legacy, 'utf8')) as { directories?: unknown };
+        if (Array.isArray(parsed.directories)) {
+          for (const directory of parsed.directories) {
+            if (typeof directory === 'string' && directory.length > 0) directories.add(directory);
+          }
+        }
+      }
+    } catch {
+      /* an old registry that cannot be read is not fatal */
+    }
+    return [...directories].sort();
+  }
+
+  /**
+   * Register this agent's known directories in its helper before the first `/api/project` read.
+   * A fresh helper DB has no projects; `/api/location` is what creates them. The bridge no longer
+   * keeps a project list of its own, so this one-time seed is what preserves existing sessions'
+   * projects after an upgrade/restart.
+   */
+  private async seedHelperProjects(helper: string): Promise<void> {
+    if (this.helperSeeded) return;
+    this.helperSeeded = true;
+    for (const directory of this.projectDirectoriesForSeed()) {
+      const target = new URL('/api/location', helper);
+      target.searchParams.set('location[directory]', directory);
+      const authorization = BridgeServer.helperAuthorization(target);
+      target.username = '';
+      target.password = '';
+      try {
+        const response = await fetch(target, {
+          headers: authorization ? { authorization } : undefined,
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) this.log(`[bridge] helper could not register project ${directory}: ${response.status}`);
+      } catch (error) {
+        this.log(`[bridge] helper could not register project ${directory}: ${String(error)}`);
+      }
+    }
   }
 
   /** The web-UI helper's base URL, resolved at most once (the page and the local routes share it). */
@@ -2208,9 +2140,10 @@ export class BridgeServer {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     helper: string,
+    overrideUrl?: string,
   ): Promise<void> {
     const method = (req.method ?? 'GET').toUpperCase();
-    const target = new URL(req.url ?? '/', helper);
+    const target = new URL(overrideUrl ?? req.url ?? '/', helper);
     const authorization = BridgeServer.helperAuthorization(target);
     target.username = '';
     target.password = '';
@@ -5387,9 +5320,6 @@ export class BridgeServer {
   private readonly shells = new Map<string, ShellRun>();
   /** The ids a client remembers, and the agent's id behind each (the one file we write). */
   private readonly sessionMap: SessionMap;
-  /** Per-agent directory registry for projects that have no session yet (Add project in the web UI). */
-  private readonly projectRegistryPath: string;
-  private projectRegistryDirectories: Set<string> | undefined;
   /**
    * Session ids the user deleted. The client keeps its own list across runs and asks for
    * ids this process never created, which we adopt so a remembered tab works — but a tab
@@ -8783,7 +8713,9 @@ export function projectIdFor(directory: string): string {
   // physical, so the client's session list (filtered by project) could hide the very
   // session it had just restored. Measured with a TMPDIR workspace. A path that does
   // not exist yet keeps its text: an id is always produced.
-  return `proj_${createHash('sha1').update(canonicalPath(directory)).digest('hex').slice(0, 12)}`;
+  // Identical to opencode's Project directory ID: sha1("directory:" + canonical). Using the
+  // helper's own ID means /api/project, /api/session and /api/worktree agree with no mapping.
+  return createHash('sha1').update(`directory:${canonicalPath(directory)}`).digest('hex');
 }
 
 

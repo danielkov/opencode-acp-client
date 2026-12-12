@@ -844,7 +844,7 @@ describe('what the shell list tells the client', () => {
     // (`data.shell.listBySession`), and opens the output dialog with `entry.location`.
     expect(entry!.metadata?.sessionID).toBe(session);
     expect(entry!.location?.directory).toBeTruthy();
-    expect(entry!.location?.project?.id).toMatch(/^proj/);
+    expect(entry!.location?.project?.id).toMatch(/^[0-9a-f]{40}$/);
   });
 
   it('drops a finished shell from the live list but keeps its output readable', async () => {

@@ -17,16 +17,17 @@ processes relate, and what to use when.
 service                        one per machine — **every agent's bridge lives inside it**
  ├── port A -> qwen's   BridgeServer ──▶ qwen --acp
  ├── port B -> claude's BridgeServer ──▶ claude-agent-acp
- └── helper (opencode serve)    started only when someone wants the web UI
+ ├── helper A (opencode serve)  page + project/worktree/fs for qwen
+ └── helper B (opencode serve)  page + project/worktree/fs for claude
 ```
 
 **One process, one port per agent.** That is the shape opencode itself has: its background server
 is one process with one port; ours is one process with a port per agent.
 
-`oc-acp-client service status` lists the service, the agents it serves, and the shared web-UI
-helper below them — the helper being the one child with no agent name (`web UI helper  http://…`),
-which nothing else could show: `ps` reports it as a bare `opencode serve`, indistinguishable from one
-the user started themselves, and `pair` only prints agent bridges.
+`oc-acp-client service status` lists the service, the agents it serves, and one web-UI helper per
+agent below them (`web UI helper (<agent>)  http://…`). Nothing else could show them: `ps` reports
+each as a bare `opencode serve`, indistinguishable from one the user started themselves, and `pair`
+only prints agent bridges.
 
 ### Why this shape
 
@@ -120,9 +121,9 @@ restart of the service replaces all of them.
 ## The web UI's helper
 
 **`serve` serves the page** (`oc-acp-client serve`, like opencode's), and **nothing else changes until
-somebody asks for it**: the first `GET /` asks the service to start one `opencode serve` and re-serves
-the page from it. One helper serves every daemon, because what it serves — a compiled bundle — has
-nothing to do with which agent is driving the session.
+somebody asks for it**: the first request asks the service to start that agent's `opencode serve`
+and re-serves the page from it. Each agent gets its own helper, because project IDs, the project DB
+and worktrees are part of that helper's state; sharing one would share them across agents.
 
 ★ **The user used to start that `opencode serve` themselves** (`--web-proxy` + `--web-password`).
 `--web-proxy` is now removed from the CLI entirely: `serve`/`--standalone` start their own helper, and

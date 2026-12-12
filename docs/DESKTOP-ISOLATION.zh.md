@@ -32,7 +32,7 @@ oc-acp-client service（sandbox supervisor）
 
 web-UI helper（该 service 拉起的 `opencode serve`）
   config                    <root>/config          （与 sandbox desktop 相同）
-  state/data/cache          <root>/acp/opencode/service/{state,data,cache}
+  state/data/cache          <root>/acp/opencode/agents/<agent-hash>/{state,data,cache}
 
 ACP agent（service 启动）
   继承 service 的环境；不会被重定向进 <root>
@@ -111,7 +111,6 @@ helper 只监听 loopback；桥的密码和 CORS allowlist 在代理前生效，
 |---|---|
 | `/api/shell*` | TUI 的 `!command` |
 | `/api/session*`、消息、prompt、permission、form、model、agent | 会话/agent 面是我们的；代理会答成 opencode 自己的会话状态 |
-| `/api/project*` | 由本桥的会话推导 |
 | `/api/credential`、`/api/integration*` | 空/声明式拒绝；它们是 opencode provider 的认证，不驱动 ACP 模型 |
 
 不在 sandbox 时（TUI/正常 service）没有 `OPENCODE_ACP_CLIENT_HELPER_CONFIG`，config/plugin/MCP/

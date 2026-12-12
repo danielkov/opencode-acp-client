@@ -102,19 +102,21 @@ to manage" was already its job, so:
   `password`; loopback never presents it.
 - **The version**: `readHelperVersion` still gates it, and a v1 helper is refused with the version it
   found — that concern was not removed by starting it here, it is caught by the check.
-- **The state**: a service helper uses `<state>/opencode/service/{state,data,cache}`; a standalone
-  `serve`/`--standalone` helper uses `<state>/opencode/standalone-<pid>/{state,data,cache}`. They do
-  not share an `opencode.db`, auth or caches; config is still shared unless the sandbox config root
-  is set.
+- **The state**: each service helper uses
+  `<state>/opencode/agents/<agent-hash>/{state,data,cache}`; a standalone `serve`/`--standalone`
+  helper uses `<state>/opencode/standalone-<pid>/{state,data,cache}`. No two helpers share an
+  `opencode.db`, project/worktree store, auth or caches; config is still shared unless the sandbox
+  config root is set.
 - **`--web-proxy` is gone from the CLI.** `serve` and `--standalone` start their own local helper;
   a service bridge asks the service. The `BridgeServer` option remains for unit fixtures that inject
   a fake helper, but argv does not expose it.
 
 ★ **The helper gets a password for its own API.** It listens on loopback, but its `/api/*` requires
 Basic auth (upstream's rule). The service generates one per helper, passes it as
-`OPENCODE_PASSWORD`, and records it in a `0600` file `<state>/helper-secret`; the bridges read that
-file only to proxy the local whitelist (file writes/watch, PTY, config/plugin, MCP, reference,
-websearch — see [DESKTOP-ISOLATION.md](DESKTOP-ISOLATION.md)). The page's static bytes stay public,
+`OPENCODE_PASSWORD`, keeps it in memory, and returns it only to the bridge that owns that helper
+(over the loopback service control surface). The bridges use it only to proxy the local whitelist
+(file writes/watch, PTY, config/plugin, MCP, reference, websearch — see
+[DESKTOP-ISOLATION.md](DESKTOP-ISOLATION.md)). The page's static bytes stay public,
 and the browser never talks to the helper. The bridge's own port is the one that faces the network,
 and it carries its own authentication (below).
 
@@ -200,8 +202,8 @@ through; nothing else in the bridge claims those paths.
 
 The page opens an event stream. It must be `/api/event` on **our** origin — the bridge's own SSE,
 already implemented and already what the TUI and the desktop subscribe to. Nothing to proxy. The
-helper's own SSE routes are never reached, which is also why the helper does not need a password: it
-serves files and nothing else is asked of it.
+helper's own SSE routes are never reached; the helper still has its own loopback password because the
+bridge proxies file/PTY/config routes to it.
 
 ★ Verified before relying on it: the bundle's `EventSource` targets the same origin as `fetch`
 (`location.origin`), so there is no second, hidden connection to redirect.

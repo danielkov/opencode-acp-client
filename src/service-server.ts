@@ -2,7 +2,7 @@ import * as http from 'node:http';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { BridgeServer } from './server.js';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
@@ -278,8 +278,21 @@ function waitForHelperUrl(child: ChildProcess, timeoutMs = 60_000): Promise<URL>
  * `opencode.db`, locks, auth, model cache or plugin caches. The TUI's per-agent roots are siblings
  * under `<state>/opencode/<agent>`, so `service` / `standalone-<pid>` cannot collide with them.
  */
-function helperStateRoot(kind: 'service' | 'standalone'): string {
-  return join(serviceDir(), 'opencode', kind === 'service' ? 'service' : `standalone-${process.pid}`);
+function helperKey(agent: string): string {
+  return createHash('sha256').update(agent).digest('hex').slice(0, 16);
+}
+
+function helperRecordPath(agent: string): string {
+  return join(serviceDir(), 'helpers', `${helperKey(agent)}.json`);
+}
+
+function helperStateRoot(kind: 'service' | 'standalone', agent = ''): string {
+  if (kind === 'service') {
+    // One helper per agent: project DB, worktree DB, snapshots and locks are separate. Config is
+    // intentionally NOT isolated (see #startHelper).
+    return join(serviceDir(), 'opencode', 'agents', helperKey(agent));
+  }
+  return join(serviceDir(), 'opencode', `standalone-${process.pid}`);
 }
 
 /**
@@ -391,11 +404,9 @@ const Logger = {
 export class Service {
   readonly #agents = new Map<string, ManagedAgent>();
   #server: http.Server | undefined;
-  #helper: { child: ChildProcess; port: number } | undefined;
-  /** An in-flight helper start, so an eager start and the first request cannot spawn two. */
-  #helperStart: Promise<{ host: string; port: number }> | undefined;
-  /** One password for the helper's own HTTP API; bridges read it from `<state>/helper-secret`. */
-  #helperPassword = randomBytes(32).toString('base64url');
+  #helpers = new Map<string, { child: ChildProcess; host: string; port: number; password: string }>();
+  /** Per-agent in-flight helper starts, so an eager start and the first request cannot spawn two. */
+  #helperStarts = new Map<string, Promise<{ host: string; port: number; password: string }>>();
   #shuttingDown = false;
   #guardsInstalled = false;
   #agentForUncaught: string | undefined;
@@ -449,11 +460,6 @@ export class Service {
     // proxied to it: waiting for the first file picker would show a cold-start pause, and the
     // user explicitly chose one extra local process for a single, reference fs implementation.
     // Failure is logged, not fatal: the bridges fall back to their native fs routes.
-    if (this.options.warmHelper) {
-      void this.#ensureHelper().catch((error) => {
-        this.log(`[service] web-UI helper unavailable: ${String(error)}`);
-      });
-    }
     // ★ Restore the agents this machine had. The endpoint files survive a shutdown (they are a
     // desired-state record, not a liveness claim), so a `service restart` — ours or the automatic one
     // a version change triggers through upstream's `Service.ensure` — brings every bridge back on the
@@ -597,8 +603,15 @@ export class Service {
       return;
     }
     if (url.pathname === '/web-helper' && request.method === 'POST') {
+      const input = await body();
+      const requested = typeof input['agent'] === 'string' ? input['agent'] : undefined;
+      const agent = requested ?? (this.#agents.size === 1 ? [...this.#agents.keys()][0] : undefined);
+      if (!agent) {
+        answer({ error: 'agent is required when the service hosts several agents' }, 400);
+        return;
+      }
       try {
-        answer(await this.#ensureHelper());
+        answer(await this.#ensureHelper(agent));
       } catch (error) {
         answer({ error: String(error) }, 500);
       }
@@ -731,19 +744,8 @@ export class Service {
     // isolation the old daemon-per-process model got from the OS is preserved by the objects
     // themselves: `BridgeServer.state` is per instance and nothing reads `process.cwd()`.
     const resolveHelper = async (): Promise<string | undefined> => {
-
-    const helper = await this.#ensureHelper();
-    // The helper requires Basic auth for `/api/*`; the password lives in a 0600 file so it is
-    // not exposed on the unauthenticated service-control endpoint.
-    let secret = '';
-    try {
-      secret = readFileSync(join(serviceDir(), 'helper-secret'), 'utf8').trim();
-    } catch {
-      /* helper not ready; proxy will fall back/retry */
-    }
-    return secret
-      ? `http://opencode:${encodeURIComponent(secret)}@${helper.host}:${helper.port}`
-      : `http://${helper.host}:${helper.port}`;
+      const helper = await this.#ensureHelper(identity.name);
+      return `http://opencode:${encodeURIComponent(helper.password)}@${helper.host}:${helper.port}`;
     };
 
     const bridge = new BridgeServer({
@@ -806,7 +808,11 @@ export class Service {
     // with it. The handler is scoped by name so the log says WHICH agent misbehaved, and it is
     // installed once for the whole process (the guard below) because Node has no per-module hook.
     this.#isolate(identity.name);
-
+    if (this.options.warmHelper) {
+      void this.#ensureHelper(identity.name).catch((error) => {
+        this.log(`[service] web-UI helper for ${identity.name} unavailable: ${String(error)}`);
+      });
+    }
 
     // No readiness poll: `await bridge.listen()` above only resolves once the socket is bound, so by
     // the time we are here the port really answers. The old poll existed because the child's
@@ -815,66 +821,54 @@ export class Service {
   }
 
   /**
-   * Start the web-UI helper, once, for every daemon here.
+   * One `opencode serve` per agent.
    *
-   * ★ The helper is a real `opencode serve`: it is where the page's static bytes come from. It is
-   * shared because it costs ~150 MB (measured) and what it serves has nothing to do with which
-   * agent is driving the session — only with which opencode version is installed.
+   * Project/worktree state is per agent: sharing a helper would share one `opencode.db` and one
+   * project/worktree store, which is exactly the isolation this 0.5 line is built around. State,
+   * data and cache are isolated per agent; CONFIG stays shared so plugins/MCP/global settings are
+   * still one user-visible configuration.
    */
-  /** Write the helper's endpoint so `service status` (another process) can print it. */
-  #writeHelperRecord(record: { host: string; port: number; pid: number; binary: string }): void {
+  #writeHelperRecord(agent: string, record: { host: string; port: number; pid: number; binary: string }): void {
     try {
-      mkdirSync(serviceDir(), { recursive: true });
-      writeFileSync(
-        join(serviceDir(), 'helper.json'),
-        `${JSON.stringify({ ...record, writtenAt: Date.now() }, undefined, 2)}\n`,
-      );
+      const file = helperRecordPath(agent);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `${JSON.stringify({ agent, ...record, writtenAt: Date.now() }, undefined, 2)}\n`);
     } catch (error) {
-      this.log(`[service] could not write the helper record: ${String(error)}`);
+      this.log(`[service] could not write the helper record for ${agent}: ${String(error)}`);
     }
   }
 
-  #forgetHelperRecord(): void {
+  #forgetHelperRecord(agent: string): void {
     try {
-      rmSync(join(serviceDir(), 'helper.json'), { force: true });
-      rmSync(join(serviceDir(), 'helper-secret'), { force: true });
+      rmSync(helperRecordPath(agent), { force: true });
     } catch {
       /* nothing to forget */
     }
   }
 
-  async #ensureHelper(): Promise<{ host: string; port: number }> {
-    // ★ Wait for an in-flight start BEFORE the `#helper` fast path: `#startHelper` publishes the
-    // child/port as soon as it spawns, before the helper answers. A concurrent call (the first file
-    // request racing the eager start) then saw a "live" pid and returned an address that refused
-    // connections — measured as `[local-proxy] fetch failed` right after the service started.
-    if (this.#helperStart) return await this.#helperStart;
-    if (this.#helper && isAlive(this.#helper.child.pid ?? 0)) {
-      return { host: this.options.host, port: this.#helper.port };
+  async #ensureHelper(agent: string): Promise<{ host: string; port: number; password: string }> {
+    // ★ Wait for an in-flight start BEFORE the running fast path: `#startHelper` publishes the
+    // child as soon as it spawns, before it answers. A concurrent first file request then saw a
+    // "live" pid and returned an address that refused connections.
+    const pending = this.#helperStarts.get(agent);
+    if (pending) return await pending;
+    const running = this.#helpers.get(agent);
+    if (running && isAlive(running.child.pid ?? 0)) {
+      return { host: running.host, port: running.port, password: running.password };
     }
-    this.#helperStart = this.#startHelper();
+    const start = this.#startHelper(agent);
+    this.#helperStarts.set(agent, start);
     try {
-      return await this.#helperStart;
+      return await start;
     } finally {
-      this.#helperStart = undefined;
+      this.#helperStarts.delete(agent);
     }
   }
 
-  async #startHelper(): Promise<{ host: string; port: number }> {
-    // ★ Resolve it here rather than requiring a flag: the service already lives in the same
-    //   install, and `resolveOpenCodeBinary` is the single place that answers "which opencode is
-    //   this". A user who starts the service by hand must not get a web UI that cannot find the
-    //   binary that is plainly on their PATH (measured: exactly that 500).
+  async #startHelper(agent: string): Promise<{ host: string; port: number; password: string }> {
     const binary = this.options.opencodeBinary ?? resolveOpenCodeBinary().path;
     if (!binary) throw new Error('no opencode binary is known; the web UI needs one for its files');
 
-    // ★ The page is borrowed, so the version matters twice over: opencode v1 serves a DIFFERENT web
-    // UI (it asks `/project`, `/session/status`, `/provider` — no `/api/` prefix) and this bridge
-    // implements the v2 surface. Handing a v1 page to a v2 bridge produces a page that loads, paints
-    // its chrome, and leaves `<main>` empty while every request it does make succeeds — measured on
-    // a Windows VM whose `opencode` was 1.19.6, after hours spent doubting everything else.
-    //
-    // Failing here is the honest answer: the bridge cannot make a v1 page speak v2.
     const helperVersion = await readHelperVersion(binary);
     if (helperVersion !== undefined && helperVersion.major < 2) {
       throw new Error(
@@ -884,30 +878,19 @@ export class Service {
       );
     }
 
-    // ★ `--port 0`: the OS assigns the port atomically, so there is no free-port/spawn race.
-    // The helper prints `server listening on <url>`; parse it instead of guessing a port.
-    this.log(`[service] starting the web-UI helper (${binary} serve --port 0)`);
-    // ★ The helper is an `opencode serve` of OUR OWN. Without this env it writes its projects and
-    // sessions into the user's real opencode state (`~/.local/state/opencode`, whose `opencode.db`
-    // is the owner's native data) and its cache into `~/.cache`. State/data/cache are ours; CONFIG
-    // stays shared on purpose — the TUI reads the same `~/.config/opencode`, and settings/plugins
-    // are meant to be the user's, not a private copy (see docs/WEB-UI.md).
-    const helperRoot = helperStateRoot('service');
+    this.log(`[service] starting the web-UI helper for ${agent} (${binary} serve --port 0)`);
+    const password = randomBytes(32).toString('base64url');
+    const helperRoot = helperStateRoot('service', agent);
     const helperEnv: NodeJS.ProcessEnv = {
       ...process.env,
       XDG_STATE_HOME: join(helperRoot, 'state'),
       XDG_DATA_HOME: join(helperRoot, 'data'),
       XDG_CACHE_HOME: join(helperRoot, 'cache'),
-      // ★ `oc-acp-client desktop` starts the service with this pointing at the sandbox profile's
-      // config directory, which is the SAME directory the isolated desktop reads. Config and
-      // plugins then mean one thing in both processes, while state/data/cache stay separate (two
-      // opencode servers sharing one SQLite database would fight over it).
+      // Config is shared: the TUI and every helper read the same plugins/MCP/global settings.
       ...(process.env['OPENCODE_ACP_CLIENT_HELPER_CONFIG']
         ? { XDG_CONFIG_HOME: process.env['OPENCODE_ACP_CLIENT_HELPER_CONFIG'] }
         : {}),
-      // The helper requires Basic auth on its `/api/*` even on loopback. Bridges proxy file/MCP
-      // routes to it, so give it a known password and keep it in a 0600 file beside the state.
-      OPENCODE_PASSWORD: this.#helperPassword,
+      OPENCODE_PASSWORD: password,
     };
     for (const dir of [helperEnv['XDG_STATE_HOME'], helperEnv['XDG_DATA_HOME'], helperEnv['XDG_CACHE_HOME']]) {
       mkdirSync(dir!, { recursive: true });
@@ -916,9 +899,6 @@ export class Service {
       'serve',
       '--hostname', '127.0.0.1',
       '--port', '0',
-      // ★ The marker `ps` and the cleaner look for. `serve` has no flag of its own for this and
-      // rejects unknown ones (measured), so it rides on `--cors`, which takes a free-form origin
-      // and shows up in the command line on all three platforms.
       '--cors', `oc-acp-client-helper://${process.pid}`,
     ], helperEnv, true);
     let helperUrl: URL;
@@ -929,32 +909,21 @@ export class Service {
       throw error;
     }
     const port = Number(helperUrl.port);
-    this.log(`[service] web-UI helper listening on ${helperUrl.origin}`);
-    this.#helper = { child, port };
-    // ★ Publish it where a DIFFERENT process can see it.
-    //
-    // `service status` runs in its own process and reads files; the helper exists only in this one's
-    // memory. Before this, nothing could answer "is the web-UI helper up, and where" — the helper is
-    // the one child a person has no other handle on (it has no agent name, and `ps` shows it as a
-    // plain `opencode serve` indistinguishable from their own). Same directory and lifetime as the
-    // agent endpoint records.
-    this.#writeHelperRecord({ host: this.options.host, port, pid: child.pid ?? 0, binary });
-    try {
-      mkdirSync(serviceDir(), { recursive: true });
-      writeFileSync(join(serviceDir(), 'helper-secret'), `${this.#helperPassword}\n`, { mode: 0o600 });
-    } catch (error) {
-      this.log(`[service] could not write the helper secret: ${String(error)}`);
-    }
+    this.log(`[service] web-UI helper for ${agent} listening on ${helperUrl.origin}`);
+    const handle = { child, host: '127.0.0.1', port, password };
+    this.#helpers.set(agent, handle);
+    this.#writeHelperRecord(agent, { host: handle.host, port, pid: child.pid ?? 0, binary });
     child.on('exit', () => {
-      this.#helper = undefined;
-      this.#forgetHelperRecord();
+      const current = this.#helpers.get(agent);
+      if (current?.child === child) this.#helpers.delete(agent);
+      this.#forgetHelperRecord(agent);
     });
 
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
       try {
         const response = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2000) });
-        if (response.ok) return { host: this.options.host, port };
+        if (response.ok) return { host: handle.host, port, password };
       } catch {
         /* not up yet */
       }
@@ -962,11 +931,6 @@ export class Service {
     }
     child.kill('SIGTERM');
     throw new Error('the web-UI helper never answered; is the opencode binary usable?');
-  }
-
-  /** The helper's port, if one is running — the daemons ask for it when a page is first requested. */
-  helperPort(): number | undefined {
-    return this.#helper?.port;
   }
 
   /**
@@ -1024,18 +988,15 @@ export class Service {
       }),
     );
     this.#agents.clear();
-    if (this.#helper) {
+    for (const [agent, helper] of this.#helpers) {
       try {
-        killHelper(this.#helper.child);
+        killHelper(helper.child);
       } catch {
         /* gone */
       }
-      // The child's own `exit` handler also clears it, but that is a race with this process
-      // exiting; a record left behind would point at a pid nobody owns. (Agent endpoint files are
-      // deliberately kept — they are the port memory the next start reuses. This one is not: a
-      // helper is spawned fresh every time, so there is nothing to remember.)
-      this.#forgetHelperRecord();
+      this.#forgetHelperRecord(agent);
     }
+    this.#helpers.clear();
     // ★ The endpoint files are NOT removed here, and that is the whole point of keeping them.
     //
     // They are two things at once: "this agent is at <port>" for a client that wants to attach, and

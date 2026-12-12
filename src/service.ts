@@ -256,12 +256,13 @@ export async function requestAgent(
  */
 export async function requestWebHelper(
   service: ServiceRecord,
+  agent?: string,
   timeoutMs = 120_000,
-): Promise<{ host: string; port: number }> {
+): Promise<{ host: string; port: number; password: string }> {
   const response = await fetch(`${service.url}/web-helper`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: '{}',
+    body: JSON.stringify(agent ? { agent } : {}),
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) {
@@ -269,7 +270,7 @@ export async function requestWebHelper(
       `the service could not start the web-UI helper (${response.status}): ${(await response.text()).slice(0, 200)}`,
     );
   }
-  return (await response.json()) as { host: string; port: number };
+  return (await response.json()) as { host: string; port: number; password: string };
 }
 
 /** Resolve the identity a launch should use, honouring an explicit `--name`. */

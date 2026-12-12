@@ -15,21 +15,23 @@ know what changed.
   PID 1 does not reap orphans (measured on the 5090 host), the service was already dead and its
   registration gone, but `kill(pid, 0)` still answered "exists"; `isAlive` now reads the process
   state from `/proc` and treats `Z` as gone.
-- **Worktree stays native-empty.** `/api/worktree` answers `[]` (and refresh 204) instead of being
-  proxied: the helper's route is keyed by the helper's project ID while this client asks with ours,
-  so forwarding it always answered 404 in the project-detail page.
+- **One helper per agent; project and worktree are helper-owned.** The service now starts a
+  separate `opencode serve` for each agent, with isolated `state/data/cache` (including its own
+  `opencode.db` and worktree store) and the shared config. `/api/location`, `/api/project`,
+  `/api/project/current` and `/api/worktree*` are proxied directly to that agent's helper; project
+  IDs use opencode's deterministic `sha1("directory:" + canonical)` and sessions use the same IDs,
+  so there is no second project registry or ID mapping. Adding a project, listing projects and
+  creating/removing/refreshing worktrees are now the helper's own behavior. Config/plugin/MCP
+  definitions stay shared; their runtime instances, MCP auth state and provider auth remain
+  per-helper. Project/worktree/fs routes return 503 when that agent's helper is unavailable.
 - **VCS is proxied to the helper.** `/api/vcs*` (status/diff/branch/base/init) now
   comes from the sandbox helper; `src/vcs.ts` and its tests are gone. TUI has no git panel, so this
   is a desktop/web-only change.
-- **“Add project” remembers a directory with no session.** The web UI registers a directory through
-  `GET /api/location` and then refreshes `/api/project`; the latter only knew directories from
-  sessions/map rows, so a newly opened empty project never appeared in the sidebar. Directories
-  resolved by `/api/location` are now stored per agent under the session map's `projects/` directory
-  and included (and persisted across restarts) in `/api/project`.
-- **Helper state is keyed by owner.** A service helper now lives in
-  `<state>/opencode/service/{state,data,cache}` and a standalone `serve`/`--standalone` helper in
-  `<state>/opencode/standalone-<pid>/{state,data,cache}`. They no longer share `opencode.db`, auth,
-  locks or caches with each other (config remains shared unless the sandbox config root is set).
+- **Helper state is keyed by owner.** Each service helper now lives in
+  `<state>/opencode/agents/<agent-hash>/{state,data,cache}` and a standalone
+  `serve`/`--standalone` helper in `<state>/opencode/standalone-<pid>/{state,data,cache}`. They do
+  not share `opencode.db`, project/worktree stores, auth, locks or caches; config remains shared
+  unless the sandbox config root is set.
 - **`--web-proxy` is removed from the CLI.** `serve`/`--standalone` start their own helper, and a
   service bridge asks the service; the internal `BridgeServer.webProxy` option stays for unit
   fixtures. `scripts/e2e-web.mjs` now exercises the normal automatic-helper path instead of injecting

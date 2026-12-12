@@ -1441,7 +1441,7 @@ describe('a workspace keeps one project id', () => {
     expect(projectIdFor(logical)).toBe(projectIdFor(physical));
     // Different directories still differ, and a path that does not exist keeps its text.
     expect(projectIdFor(logical)).not.toBe(projectIdFor(process.cwd()));
-    expect(projectIdFor('/no/such/dir/here')).toMatch(/^proj_[0-9a-f]{12}$/);
+    expect(projectIdFor('/no/such/dir/here')).toMatch(/^[0-9a-f]{40}$/);
   });
 });
 
@@ -1973,57 +1973,5 @@ describe('post-load session metadata updates', () => {
       else process.env['OPENCODE_ACP_CLIENT_SESSION_MAP'] = previous;
       deferredRemovals.push(dir);
     }
-  });
-});
-
-describe('the project surfaces a client builds its sidebar from', () => {
-  // ★ Two defects, one symptom: a client asks `/api/location` and `/api/project`, builds a sidebar
-  // from them, and only then asks for sessions. Either one answering with nothing — or with an id
-  // the other does not agree on — leaves the app with no project and NO conversation at all,
-  // which looks exactly like a broken bridge. Measured on opencode desktop.
-  it('lists real projects, and the location names the same one', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'oac-project-route-'));
-    servers.push(
-      Object.assign(
-        new BridgeServer({
-          command: process.execPath,
-          args: [FAKE_AGENT],
-          directory: dir,
-          port: 0,
-          env: { FAKE_ACP_MODELS: '1' },
-          onLog: () => undefined,
-        }),
-        {},
-      ),
-    );
-    const server = servers[servers.length - 1]!;
-    const { host, port } = await server.listen();
-    const url = `http://${host}:${port}`;
-
-    // An empty list was the old answer; it is what made a client stop before asking for sessions.
-    const projects = ((await (await fetch(`${url}/api/project`)).json()) as Array<Record<string, unknown>>);
-    expect(Array.isArray(projects)).toBe(true);
-    expect(projects.length).toBeGreaterThan(0);
-    expect(typeof projects[0]!['id']).toBe('string');
-
-    const location = (await (await fetch(`${url}/api/location`)).json()) as {
-      project?: { id?: string; directory?: string };
-    };
-    // ★ The two must agree. `/var/...` and `/private/var/...` hash differently, and the location
-    // used to hash the raw launch string while this route hashed the realpath: same workspace,
-    // two ids, and a client looking up the location's id found no project.
-    // ★ Look the location's project UP rather than assuming it is first. The list also carries the
-    // directories the session map remembers — offering only the ones with a live session made the
-    // desktop's project tree empty whenever it was remembering a different directory — so the
-    // launch directory is no longer guaranteed to sort first.
-    // ★ Match on `canonical`: the published `Project` schema has no `directory`, and the list now
-    // answers exactly that schema (`id`, `canonical`, `sandboxes`, `time`). The location's inline
-    // project still REQUIRES `directory` — the two shapes differ on purpose, per the spec.
-    const matching = projects.find(
-      (project) => canonicalPath(String(project['canonical'])) === canonicalPath(dir),
-    );
-    expect(matching).toBeDefined();
-    expect(location.project?.id).toBe(matching!['id']);
-    expect(canonicalPath(String(location.project?.directory))).toBe(canonicalPath(dir));
   });
 });

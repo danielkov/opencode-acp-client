@@ -2316,16 +2316,15 @@ async function runServiceCommand(args: ParsedArgs): Promise<void> {
     // exactly like opencode's, and the remote line only appears when remote access is on.
     if (endpoint.remoteUrl) process.stdout.write(`    remote: ${endpoint.remoteUrl}\n`);
   }
-  // ★ Then the one child that has no agent name: the shared web-UI helper.
+  // ★ Then the helper children, one per agent.
   //
   // It is an `opencode serve` the service started to lend us the page's bytes. Nothing else can
   // show it — `ps` lists it as a bare `opencode serve`, indistinguishable from one the user started
   // themselves, and `pair` only prints agent bridges. A person asking "what is this service
   // actually running" gets the whole answer here.
-  const helper = readHelperEndpoint();
-  if (helper) {
+  for (const helper of readHelperEndpoints()) {
     process.stdout.write(
-      `  web UI helper  http://${helper.host}:${helper.port}  ${helper.binary ?? 'opencode serve'}\n`,
+      `  web UI helper (${helper.agent})  http://${helper.host}:${helper.port}  ${helper.binary ?? 'opencode serve'}\n`,
     );
   }
 }
@@ -2336,32 +2335,51 @@ async function runServiceCommand(args: ParsedArgs): Promise<void> {
  * Written by the service when it spawns the helper and removed when that child exits; a record
  * whose pid is gone is stale (a crash, a `kill -9`) and is dropped here rather than printed.
  */
-function readHelperEndpoint(): { host: string; port: number; binary?: string } | undefined {
-  const file = join(serviceDir(), 'helper.json');
+function readHelperEndpoints(): Array<{
+  agent: string;
+  host: string;
+  port: number;
+  binary?: string;
+}> {
+  const directory = join(serviceDir(), 'helpers');
+  let files: string[];
   try {
-    const record = JSON.parse(readFileSync(file, 'utf8')) as {
-      host?: string;
-      port?: number;
-      pid?: number;
-      binary?: string;
-    };
-    if (typeof record.port !== 'number' || record.port <= 0) return undefined;
-    if (typeof record.pid === 'number' && record.pid > 0 && !isAlive(record.pid)) {
-      try {
-        rmSync(file, { force: true });
-      } catch {
-        /* nothing to clean */
-      }
-      return undefined;
-    }
-    return {
-      host: record.host ?? '127.0.0.1',
-      port: record.port,
-      ...(record.binary ? { binary: record.binary } : {}),
-    };
+    files = readdirSync(directory).filter((name) => name.endsWith('.json'));
   } catch {
-    return undefined;
+    return [];
   }
+  const endpoints: Array<{ agent: string; host: string; port: number; binary?: string }> = [];
+  for (const name of files) {
+    const file = join(directory, name);
+    try {
+      const record = JSON.parse(readFileSync(file, 'utf8')) as {
+        agent?: string;
+        host?: string;
+        port?: number;
+        pid?: number;
+        binary?: string;
+      };
+      if (typeof record.agent !== 'string' || record.agent.length === 0) continue;
+      if (typeof record.port !== 'number' || record.port <= 0) continue;
+      if (typeof record.pid === 'number' && record.pid > 0 && !isAlive(record.pid)) {
+        try {
+          rmSync(file, { force: true });
+        } catch {
+          /* nothing to clean */
+        }
+        continue;
+      }
+      endpoints.push({
+        agent: record.agent,
+        host: record.host ?? '127.0.0.1',
+        port: record.port,
+        ...(record.binary ? { binary: record.binary } : {}),
+      });
+    } catch {
+      /* ignore a half-written record */
+    }
+  }
+  return endpoints;
 }
 
 /**
@@ -3480,18 +3498,12 @@ async function main(options: { attachTo?: string } = {}): Promise<void> {
   // may ask it for the helper.
   const service = args.serveCommand || args.standalone || args.noService ? undefined : findService();
   if (service) {
-    const helper = await requestWebHelper(service.record);
-    // The helper requires Basic auth for `/api/*`; the service keeps its password in a
-    // 0600 file rather than exposing it on the unauthenticated control endpoint.
-    let secret = '';
-    try {
-      secret = readFileSync(join(serviceDir(), 'helper-secret'), 'utf8').trim();
-    } catch {
-      /* helper not up yet; the URL without auth will be retried after start */
-    }
-    return secret
-      ? `http://opencode:${encodeURIComponent(secret)}@${helper.host}:${helper.port}`
-      : `http://${helper.host}:${helper.port}`;
+    const { agentIdentity } = await import('./agent-identity.js');
+    const identity = args.agentCommand
+      ? agentIdentity(args.agentCommand, args.agentArgs ?? [])
+      : undefined;
+    const helper = await requestWebHelper(service.record, identity?.name);
+    return `http://opencode:${encodeURIComponent(helper.password)}@${helper.host}:${helper.port}`;
   }
   // ★ `serve` runs standalone in this case (it IS the server, so no service is asked).
   // Its page still has to come from somewhere, and opencode is the only place it can:

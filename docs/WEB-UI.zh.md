@@ -77,7 +77,7 @@ bundle。**这两个顾虑是真的，但代价选错了**：它让用户去了�
 - **密码**：每次生成，和 opencode 自己那个一起记进 `service.json` 的 `password`；本机 loopback 从不带它。
 - **版本**：`readHelperVersion` 仍然把关，v1 的 helper 会被明确拒绝并说出装的是哪个版本 —— 那条顾虑
   没有被"代起"消掉，它被检查接住了。
-- **状态目录**：service helper 使用 `<state>/opencode/service/{state,data,cache}`；
+- **状态目录**：service helper 使用 `<state>/opencode/agents/<agent-hash>/{state,data,cache}`；
   `serve`/`--standalone` 的 helper 使用 `<state>/opencode/standalone-<pid>/{state,data,cache}`。
   两者不共享 `opencode.db`、认证或缓存；config 仍共享，除非设置了 sandbox config root。
 - **`--web-proxy` 已从 CLI 移除**：`serve`/`--standalone` 自己启动 helper，service bridge 向 service 要。
@@ -86,7 +86,7 @@ bundle。**这两个顾虑是真的，但代价选错了**：它让用户去了�
 
 ★ **helper 需要一个只用于它自己 API 的密码。** 它只监听 loopback，但 `/api/*` 按上游规则要求
 Basic auth。service 为每个 helper 生成一个密码，通过 `OPENCODE_PASSWORD` 传入，并记录在 `0600` 的
-`<state>/helper-secret`；桥只在代理本地白名单（文件写/watch、PTY、config/plugin、MCP、reference、
+（不再写文件；service 通过 loopback 控制接口返回给对应 bridge）；桥只在代理本地白名单（文件写/watch、PTY、config/plugin、MCP、reference、
 websearch）时读取它。页面静态字节仍然公开，浏览器从不直连 helper。对外的是桥自己的端口，认证也在桥上。
 
 ## 3.5 从别的机器访问

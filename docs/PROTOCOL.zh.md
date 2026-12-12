@@ -102,9 +102,9 @@ data: {"id":"evt_connected","type":"server.connected","data":{}}\n\n
 |---|---|
 | `GET /api/location` | **裸的** `{directory, project:{id,directory,canonical}}` —— *不是*信封 |
 | `GET /api/project/current` | `{id, directory}` |
-| `GET /api/project` | `[]` |
+| `GET /api/project` | 代理到该 agent 的 helper（用桥已知目录做一次 seed） |
 | `GET /api/vcs` | `{location, data:{branch:{current, default}}}` |
-| `GET /api/worktree`、`/api/worktree/refresh` | 列表 / 204 |
+| `GET /api/worktree`、`/api/worktree/refresh` | 代理到该 agent 的 helper |
 
 > 客户端会把 `location.directory` 和 `project.canonical` 直接喂给一个路径工具函数。
 > 在这里返回数组会让它以

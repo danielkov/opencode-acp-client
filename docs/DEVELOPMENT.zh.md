@@ -7,9 +7,8 @@
 
 ##### 有些路由是**故意继续失败**的
 
-`POST /api/session/:id/{compact,fork,revert/stage}`、`POST /api/session/import`、
-`POST /api/worktree` 回的是 204，而客户端生成的代码期望 200 ✓，于是它报 `UnexpectedStatus`
-（`worktree.create` 有弹窗，其余是静默）。**看起来该改成 200，但那是错的** ✗ —— 它们失败的根因是
+`POST /api/session/:id/{compact,fork,revert/stage}`、`POST /api/session/import` 仍然刻意不实现；
+它们会以 `UnexpectedStatus` 呈现（UI 静默）。**看起来该改成 200，但那是错的** ✗ —— 它们失败的根因是
 **这个桥里没有这个功能** ✓。回 200 会让 fork 对话框"像是成功了" ✗。一份路由审查把它们列成"返回码不匹配" ✓，
 但它们其实是**诚实的失败** ✓ —— 改掉它等于把响亮的缺口换成安静的谎 ✗（见 [AGENTS.zh.md](../AGENTS.zh.md) 铁律 3）。
 

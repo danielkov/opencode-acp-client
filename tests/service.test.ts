@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { Service } from '../src/service-server.js';
-import { findService, servicePath } from '../src/service.js';
+import { findService, serviceDir, servicePath } from '../src/service.js';
 
 /**
  * The service process: one process, one `BridgeServer` per agent, one port each.
@@ -17,6 +17,7 @@ import { findService, servicePath } from '../src/service.js';
  */
 
 const FAKE_AGENT = fileURLToPath(new URL('./fake-acp-agent.mjs', import.meta.url));
+const FAKE_HELPER = fileURLToPath(new URL('./fake-opencode-helper.mjs', import.meta.url));
 
 const services: Service[] = [];
 const tempDirs: string[] = [];
@@ -57,6 +58,7 @@ async function startServiceWithClientVersion(
     host: '127.0.0.1',
     port: 0,
     version: '0.0.0-test',
+    opencodeBinary: FAKE_HELPER,
     ...(clientVersion ? { clientVersion } : {}),
     onLog: () => undefined,
   });
@@ -158,6 +160,47 @@ describe('one service, several agents', () => {
     };
     expect(typeof info.version).toBe('string');
     expect(info.version?.length).toBeGreaterThan(0);
+  });
+
+  it('starts one helper per agent, not one shared helper', async () => {
+    const { url } = await startService();
+    const alpha = await askForAgent(url, 'alpha', scratch('oac-helper-alpha-'));
+    const beta = await askForAgent(url, 'beta', scratch('oac-helper-beta-'));
+    const ask = async (agent: string): Promise<{ host: string; port: number; password: string }> => {
+      const response = await fetch(`${url}/web-helper`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ agent }),
+      });
+      expect(response.status).toBe(200);
+      return (await response.json()) as { host: string; port: number; password: string };
+    };
+    const alphaHelper = await ask(alpha.agent);
+    const betaHelper = await ask(beta.agent);
+    expect(alphaHelper.port).not.toBe(betaHelper.port);
+    expect(alphaHelper.password).not.toBe(betaHelper.password);
+    // Each agent has its own opencode data root; a shared root would share projects/worktrees.
+    const roots = readdirSync(join(serviceDir(), 'opencode', 'agents')).sort();
+    expect(roots.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('serves project/location/worktree from the agent helper', async () => {
+    const { url } = await startService();
+    const dir = scratch('oac-helper-project-');
+    const alpha = await askForAgent(url, 'alpha', dir);
+    const base = `http://${alpha.host}:${alpha.port}`;
+    const location = (await (
+      await fetch(`${base}/api/location?location%5Bdirectory%5D=${encodeURIComponent(dir)}`)
+    ).json()) as { directory: string; project: { id: string } };
+    expect(location.directory).toBe(dir);
+    expect(location.project.id).toMatch(/^[0-9a-f]{40}$/);
+    const projects = (await (await fetch(`${base}/api/project`)).json()) as Array<{
+      id: string;
+      canonical: string;
+    }>;
+    expect(projects.some((project) => project.canonical === realpathSync(dir))).toBe(true);
+    const worktree = await fetch(`${base}/api/worktree?projectID=${location.project.id}`);
+    expect(worktree.status).toBe(200);
   });
 
   it('keeps two agents on one service apart — separate workspaces, separate sessions', async () => {

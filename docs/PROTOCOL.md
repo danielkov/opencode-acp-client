@@ -134,11 +134,11 @@ The `server.connected` frame is the handshake; the client treats its absence as
 
 | Route | Response |
 |---|---|
-| `GET /api/location` | **bare** `{directory, project:{id,directory,canonical}}` — *not* the envelope |
-| `GET /api/project/current` | `{id, directory}` |
-| `GET /api/project` | `[]` |
-| `GET /api/vcs` | `{location, data:{branch:{current, default}}}` |
-| `GET /api/worktree`, `/api/worktree/refresh` | list / 204 |
+| `GET /api/location` | proxied to this agent's helper; **bare** `{directory, project:{id,directory,canonical}}` — *not* the envelope |
+| `GET /api/project/current` | proxied to this agent's helper |
+| `GET /api/project` | proxied to this agent's per-agent helper (seeded with the bridge's known directories) |
+| `GET /api/vcs` | proxied to this agent's helper: `{location, data:{branch:{current, default}}}` |
+| `GET /api/worktree`, `/api/worktree/refresh` | proxied to this agent's helper |
 
 > The client feeds `location.directory` and `project.canonical` straight into a
 > path helper. Returning an array here crashes it with

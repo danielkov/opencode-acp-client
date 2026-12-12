@@ -32,9 +32,9 @@ oc-acp-client service (the sandbox supervisor)
   OPENCODE_ACP_CLIENT_STATE  <root>/acp
   service.json / sessions.json / agents/ / log/  all under <root>/acp
 
-web-UI helper (an `opencode serve` owned by that service)
+web-UI helper (one `opencode serve` per agent, owned by that service)
   config                    <root>/config          (same as the sandbox desktop)
-  state/data/cache          <root>/acp/opencode/service/{state,data,cache}
+  state/data/cache          <root>/acp/opencode/agents/<agent-hash>/{state,data,cache}
 
 ACP agent (spawned by the service)
   inherits the service environment; NOT redirected into <root>
@@ -43,11 +43,11 @@ ACP agent (spawned by the service)
 The helper is a **second** opencode server. It is not the desktop's local service, and it is not the
 user's real `opencode serve`.
 
-The service starts the helper **eagerly** when it listens (in parallel with the TUI/agent), because
-file read/list/find are proxied to it. That is one extra local `opencode serve` (~150 MB measured)
-for the lifetime of the service; the owner chose that trade for a single reference implementation of
-the filesystem. If the helper cannot start, the bridges fall back to their native fs routes. Places
-without a helper (`serve`, `--standalone`) always use the native routes.
+The service starts one helper **per agent** when that agent's bridge starts (in parallel with the
+agent), because project/worktree/fs are proxied to it. That is one extra local `opencode serve`
+(~150 MB measured) per agent; the owner accepted that for per-agent project/worktree isolation.
+If a helper cannot start, that agent's project/worktree/fs routes return 503; there is no native
+fallback. `serve`/`--standalone` keep a single private helper.
 
 ## 2. What is shared with the original desktop
 
@@ -105,6 +105,7 @@ Only routes that are machine-local and that the bridge does not implement itself
 | `/api/experimental/mcp/{server}` (+ `/connect`, `/disconnect`, `/app/call`, `/app/resource`) | PUT/DELETE/POST | sandbox MCP actions |
 | `/api/reference` | GET | sandbox reference search |
 | `/api/websearch`, `/api/websearch/provider` | POST/GET | sandbox search provider |
+| `/api/location`, `/api/project`, `/api/project/current`, `/api/worktree*` | GET/POST | this agent's helper project/worktree store (one isolated DB per agent) |
 | `GET /` and assets | GET | the web page (outside `/api/`) |
 
 The helper is loopback-only; the bridge's password and CORS allowlist run before the proxy, and the
@@ -117,7 +118,6 @@ bridge's own `Authorization`/cookie headers are not forwarded. Path, query (incl
 |---|---|
 | `/api/shell*` | the TUI's `!command` |
 | `/api/session*`, messages, prompt, permission, form, model, agent | the session/agent surface is ours; proxying would answer from opencode's own session store |
-| `/api/project*` | derived from this bridge's sessions |
 | `/api/credential`, `/api/integration*` | empty / declared refusals; these are opencode provider auth and do not drive the ACP models |
 
 Outside a sandbox (TUI/normal service) there is no `OPENCODE_ACP_CLIENT_HELPER_CONFIG`, so

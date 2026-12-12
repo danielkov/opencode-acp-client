@@ -60,6 +60,39 @@ async function helper(): Promise<string> {
       }, 30);
       return;
     }
+    if (url.pathname === '/api/location') {
+      reply({
+        directory: url.searchParams.get('location[directory]') ?? '/work',
+        project: {
+          id: 'helper-project-id',
+          directory: url.searchParams.get('location[directory]') ?? '/work',
+          canonical: url.searchParams.get('location[directory]') ?? '/work',
+        },
+        seen: req.url,
+      });
+      return;
+    }
+    if (url.pathname === '/api/project') {
+      reply([
+        {
+          id: 'helper-project-id',
+          canonical: '/work',
+          sandboxes: [],
+          time: { created: 0, updated: 0, active: 0 },
+          seen: req.url,
+        },
+      ]);
+      return;
+    }
+    if (url.pathname === '/api/worktree') {
+      reply([{ directory: '/work/wt', seen: req.url }]);
+      return;
+    }
+    if (url.pathname === '/api/worktree/refresh') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     if (url.pathname === '/api/vcs/status') {
       reply({ location: { directory: '/work' }, data: [{ file: 'a.ts', status: 'modified' }], seen: req.url });
       return;
@@ -134,13 +167,21 @@ describe('local-machine routes proxy to the helper', () => {
     expect(((await found.json()) as { seen: string }).seen).toContain('query=a');
   });
 
-  it('answers worktree as an empty list even when a helper is configured', async () => {
+  it('proxies worktree and project to the helper', async () => {
     const base = await bridge(await helper());
     const response = await fetch(`${base}/api/worktree?projectID=proj_test`);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual([]);
+    const worktree = (await response.json()) as Array<{ directory: string; seen: string }>;
+    expect(worktree[0]?.directory).toBe('/work/wt');
+    expect(worktree[0]?.seen).toContain('projectID=proj_test');
     const refresh = await fetch(`${base}/api/worktree/refresh?projectID=proj_test`, { method: 'POST' });
     expect(refresh.status).toBe(204);
+
+    const projects = await fetch(`${base}/api/project`);
+    expect(projects.status).toBe(200);
+    const list = (await projects.json()) as Array<{ id: string; seen: string }>;
+    expect(list[0]?.id).toBe('helper-project-id');
+    expect(list[0]?.seen).toBe('/api/project');
   });
 
   it('proxies vcs to the helper', async () => {

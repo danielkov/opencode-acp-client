@@ -15,14 +15,15 @@
 service                        一台机器一个，**所有 agent 的桥都在它里面**
  ├── 端口 A → qwen  的 BridgeServer ──▶ qwen --acp
  ├── 端口 B → claude 的 BridgeServer ──▶ claude-agent-acp
- └── helper (opencode serve)    只有有人要 web UI 时才启动
+ ├── helper A (opencode serve)  页 + qwen 的 project/worktree/fs
+ └── helper B (opencode serve)  页 + claude 的 project/worktree/fs
 ```
 
 **一个进程，每 agent 一个端口。** 这和 opencode 原版是同一个形状：它的后台 server 就是一个进程、
 一个端口；我们是同一个进程、按 agent 分端口。
 
 `oc-acp-client service status` 会列出 service、它服务的 agent，并在它们下面列出共享的
-web UI helper —— helper 是唯一一个**没有 agent 名字**的子进程（`web UI helper  http://…`），
+每个 agent 一个 web UI helper（`web UI helper (<agent>)  http://…`），
 而别的途径都看不到它：`ps` 里它就是一个普通的 `opencode serve`，和用户自己起的那个分不开，
 `pair` 也只打印 agent 的桥。
 
@@ -111,7 +112,7 @@ oc-acp-client --name qwen -- ./scripts/qwen-wrapper
 ## web UI 的 helper
 
 **`serve` 发页面**（`oc-acp-client serve`，和 opencode 的 `serve` 一样），在那之前什么都不变：
-第一次 `GET /` 才会请 service 起一个 `opencode serve`，并从它那里转发页面。一个 helper 服务所有
+第一次请求才会请 service 起该 agent 的 `opencode serve`，并从它那里转发页面。每个 agent 单独一个 helper，
 daemon，因为它提供的东西 —— 一份编译产物 —— 与哪个 agent 在驱动会话毫无关系。
 
 ★ **以前是用户自己起那个 `opencode serve`**（`--web-proxy` + `--web-password`）。`--web-proxy` 已从

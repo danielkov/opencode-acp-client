@@ -17,6 +17,7 @@
  *  - the single-message read is one typed message, not an `{info, parts}` pair.
  */
 import { spawnSync } from 'node:child_process';
+import http from 'node:http';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,11 +28,13 @@ import { BridgeServer, displayAgentCommand } from '../src/server.js';
 
 const FAKE_AGENT = fileURLToPath(new URL('./fake-acp-agent.mjs', import.meta.url));
 const servers: BridgeServer[] = [];
+const helpers: http.Server[] = [];
 
 async function start(
   env: Record<string, string> = {},
   clientVersion?: string,
   directory: string = process.cwd(),
+  webProxy?: string,
 ): Promise<string> {
   const server = new BridgeServer({
     command: process.execPath,
@@ -40,6 +43,7 @@ async function start(
     port: 0,
     env,
     ...(clientVersion ? { clientVersion } : {}),
+    ...(webProxy ? { webProxy } : {}),
     onLog: () => {},
   });
   servers.push(server);
@@ -47,8 +51,31 @@ async function start(
   return `http://${host}:${port}`;
 }
 
+async function helper(): Promise<string> {
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://helper');
+    const directory = url.searchParams.get('location[directory]') ?? process.cwd();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        directory,
+        project: { id: 'helper-project-id', directory, canonical: directory },
+      }),
+    );
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  helpers.push(server);
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  return `http://127.0.0.1:${port}`;
+}
+
 afterEach(async () => {
   while (servers.length) await servers.pop()?.close();
+  while (helpers.length) {
+    const server = helpers.pop()!;
+    await new Promise<void>((done) => server.close(() => done()));
+  }
 });
 
 const createSession = async (url: string): Promise<string> => {
@@ -117,7 +144,7 @@ describe('the surface the client boots against', () => {
   });
 
   it('answers the routes a client hits before it can render anything', async () => {
-    const url = await start();
+    const url = await start({}, undefined, process.cwd(), await helper());
     for (const route of ['/api/location', '/api/agent', '/api/model', '/api/provider', '/api/config', '/api/form']) {
       const response = await fetch(`${url}${route}`);
       expect(response.status, route).toBe(200);
@@ -125,7 +152,7 @@ describe('the surface the client boots against', () => {
   });
 
   it('keeps the envelope location to `{directory}`, as the spec types it', async () => {
-    const url = await start();
+    const url = await start({}, undefined, process.cwd(), await helper());
     const body = (await (await fetch(`${url}/api/provider`)).json()) as {
       location: Record<string, unknown>;
     };

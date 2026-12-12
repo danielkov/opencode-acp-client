@@ -8,9 +8,8 @@ debugging time if you meet them unprepared. For the product itself, read [README
 
 ##### Some routes keep failing on purpose
 
-`POST /api/session/:id/{compact,fork,revert/stage}`, `POST /api/session/import` and
-`POST /api/worktree` answer 204 where the client's generated client expects 200, which it
-surfaces as `UnexpectedStatus` (a toast for `worktree.create`, silence for the rest). The
+`POST /api/session/:id/{compact,fork,revert/stage}` and `POST /api/session/import` are still deliberately
+unimplemented; they surface as `UnexpectedStatus` (silence in the UI). The
 tempting fix — return 200 — is wrong here: the reason they fail is that **the feature does
 not exist** in this bridge. A 200 would make the fork dialog close as though it had
 forked. A route audit listed these as status mismatches; they are honest failures, and
