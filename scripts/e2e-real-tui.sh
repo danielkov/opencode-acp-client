@@ -409,6 +409,34 @@ open_session_list() {  # $1 = what to call the dialog, $2 = seconds
   return 1
 }
 
+# Select the row the caller just found. Under the gate's load the first Enter can land before the
+# dialog has focus; the overlay then stays open and the next prompt is typed into its search box.
+# Retry the selection, and require the dialog to actually close.
+select_session_row() {  # $1 = what to call the selection
+  local attempt
+  for attempt in 1 2 3; do
+    tmux send-keys -t "$CLIENT" Enter
+    if wait_for_pane_absent 'Search sessions' 10; then return 0; fi
+    sleep 0.5
+  done
+  echo "  ! the session-list dialog did not close after selecting a row" >&2
+  return 1
+}
+
+# `!command` submission can consume one Enter on shell-mode completion. Pair the Enters and retry
+# until the output is on screen; a successful pair leaves the second Enter as a no-op.
+submit_shell_command() {  # $1 = output regex, $2 = seconds per attempt
+  local attempt
+  for attempt in 1 2 3; do
+    tmux send-keys -t "$CLIENT" Enter
+    sleep 0.4
+    tmux send-keys -t "$CLIENT" Enter
+    if wait_for_pane "$1" "the shell output (attempt $attempt)" "${2:-10}"; then return 0; fi
+    sleep 0.5
+  done
+  return 1
+}
+
 # ★ "Ready" must mean THIS bridge answered, not "something answered".
 #
 # The probe used to be `curl -s -o /dev/null "$URL/api/info"`, which succeeds on ANY HTTP response —
@@ -1190,13 +1218,7 @@ if [ "$MODE" = "shell" ]; then
   # card is painted; under the helper-backed project load the first Enter could land while the
   # TUI was still switching to shell mode, leaving the command on screen and no `/shell` POST.
   wait_for_pane 'Shell' 'the shell-mode card' 20 || true
-  # Two Enters, measured: with the helper-backed project/completion surface the first Enter
-  # dismisses the shell-mode completion and the second submits. The first alone left the command
-  # sitting in the card with no `/shell` POST under the gate's load.
-  tmux send-keys -t "$CLIENT" Enter
-  sleep 0.5
-  tmux send-keys -t "$CLIENT" Enter
-  if wait_for_pane 'shellin' 'the shell output on screen' 30; then
+  if submit_shell_command 'shellin' 12; then
     ok "!command rendered its output"
   else
     fail "!command showed no output (the row appears, the output does not — see docs/SCENARIOS.md)"
@@ -1606,11 +1628,7 @@ if [ "$MODE" = "shell-history" ]; then
   wait_for_pane 'Ask anything|Fake-Acp' 'the composer' 180 || fail "the TUI never became ready for input"
   tmux send-keys -t "$CLIENT" "!echo SHELLIN | tr A-Z a-z"
   sleep 1.2
-  # Same two-Enter submission as MODE=shell; the first can be consumed by shell-mode completion.
-  tmux send-keys -t "$CLIENT" Enter
-  sleep 0.5
-  tmux send-keys -t "$CLIENT" Enter
-  wait_for_pane 'shellin' 'the live shell output' 30 || fail "the live !command showed no output"
+  submit_shell_command 'shellin' 12 || fail "the live !command showed no output"
   save_pane shell-history-live "$(tmux capture-pane -p -t "$CLIENT")"
   ok "live !command rendered"
 
@@ -2165,7 +2183,7 @@ if [ "$MODE" = "cd" ]; then
     || fail "the reopened list never opened after the restart"
   wait_for_pane_ci "(${SID}|${PROMPT_TEXT})" 'the moved session in the reopened list' 60 \
     || fail "the reopened list did not offer the moved session"
-  tmux send-keys -t "$CLIENT" Enter
+  select_session_row 'the moved session' || fail "the session list did not close on Enter"
   # The footer reads the session's location: with the map read back it is the moved-to
   # directory; without it, it is the launch directory again — the owner's exact symptom.
   # 120 s, not 60: opening the moved session is slower on 2.0.0 in the Linux
@@ -2249,7 +2267,7 @@ if [ "$MODE" = "restore-turn" ]; then
   # list is genuinely missing.
   wait_for_pane_ci "(${SID}|${PROMPT_TEXT})" 'the session in the list' 120 \
     || fail "the restarted bridge's session list did not offer $SID"
-  tmux send-keys -t "$CLIENT" Enter
+  select_session_row 'the restored session' || fail "the session list did not close on Enter"
   # The restored-transcript text is a *precondition helper*, not this mode's purpose. Under a
   # full gate (sustained tmux load from the eleven modes before this one) the client's
   # hydration of a reopened tab can exceed even a 120s window - measured three times, and
