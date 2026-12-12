@@ -2096,9 +2096,11 @@ if [ "$MODE" = "cd" ]; then
   # The shell is the bridge's own: `!pwd` must name the new directory, because the user
   # checks exactly this after a switch. The Moved row also names it, so match the output
   # line: an absolute path, not the row.
-  tmux send-keys -t "$CLIENT" '!pwd'
-  sleep 1.6
-  tmux send-keys -t "$CLIENT" Enter
+  tmux send-keys -t "$CLIENT" '!pwd; echo PWD_DONE'
+  if ! submit_shell_command 'PWD_DONE' 12; then
+    fail "!pwd never reached the shell"
+    exit 1
+  fi
   # ★ Wait for the OUTPUT, not the typed text: `wait_for_pane 'pwd'` matched the
   # composer's own echo of `!pwd` and passed instantly, then the capture raced
   # the shell card's rendering — the assertion failed on runs where the card
