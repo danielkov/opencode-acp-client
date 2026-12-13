@@ -284,6 +284,12 @@ export interface BridgeServerOptions {
   webCookieSecret?: string;
   /** `serve --cors`: allowed origins; empty means `*`. */
   corsOrigins?: string[];
+  /**
+   * ACP protocol revision to request: 1 (default) or 2 (Preview). A v2 agent may negotiate down;
+   * v1 agents see the exact v1 initialize they always did. `OPENCODE_ACP_CLIENT_ACP_V2=1` is the
+   * CLI/environment spelling while the surface is experimental.
+   */
+  acpProtocolVersion?: number;
   /** Override the stale active prompt retry delay (default `1_500` ms) for tests. */
   stalePromptRetryDelayMs?: number;
   /** Override the startup prefetch focus-gap window (default `1_000` ms) for tests. */
@@ -7238,6 +7244,9 @@ export class BridgeServer {
             args: binding.args,
             cwd: (record.directory ?? this.options.directory),
             env: this.options.env,
+            protocolVersion:
+              this.options.acpProtocolVersion ??
+              (process.env['OPENCODE_ACP_CLIENT_ACP_V2'] === '1' ? 2 : 1),
             onLog: (line) => this.log(this.formatAcpLog(line)),
           });
           this.wireAgentLogging(created);

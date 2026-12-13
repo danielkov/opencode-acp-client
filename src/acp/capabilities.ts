@@ -13,6 +13,7 @@
  */
 
 import type { AgentCapabilities, InitializeResponse } from './types.js';
+import type { V2InitializeResponse } from './v2.js';
 
 /** What we learned from `initialize`, normalised to booleans we can trust. */
 export interface EffectiveCapabilities {
@@ -53,6 +54,8 @@ export interface EffectiveCapabilities {
   agentName: string;
   /** `agentInfo.name`: the programmatic id, kept for logs and diagnostics. */
   agentId?: string;
+  /** True when this connection negotiated ACP v2 (Preview). */
+  v2: boolean;
 }
 
 /**
@@ -70,6 +73,7 @@ export const NO_CAPABILITIES: EffectiveCapabilities = {
   reported: false,
   childSessionUpdates: false,
   agentName: 'unknown',
+  v2: false,
 };
 
 /**
@@ -97,6 +101,7 @@ export function effectiveCapabilities(result: InitializeResponse | undefined): E
     childSessionUpdates: agentMeta['opencode/child-session-updates'] === true,
     agentName: displayName(result.agentInfo),
     ...(result.agentInfo?.name ? { agentId: result.agentInfo.name } : {}),
+    v2: false,
   };
 }
 
@@ -300,4 +305,32 @@ export function clientCallbackSupport(method: string): { supported: boolean; rea
     };
   }
   return { supported: true, reason: '' };
+}
+
+
+/**
+ * Normalise an ACP v2 `initialize` response.
+ *
+ * v2 moves session capabilities under `capabilities.session`, makes list/resume baseline when
+ * `session` is present, and replaces `agentInfo` with `info`. `loadSession` is v1-only: a v2
+ * restore uses `session/resume`.
+ */
+export function effectiveCapabilitiesV2(result: V2InitializeResponse | undefined): EffectiveCapabilities {
+  if (!result || typeof result !== 'object') return { ...NO_CAPABILITIES, v2: true };
+  const caps = result.capabilities ?? {};
+  const session = caps.session ?? undefined;
+  const prompt = session?.prompt ?? {};
+  return {
+    loadSession: false,
+    listSessions: session !== undefined,
+    resumeSessions: session !== undefined,
+    images: prompt.image !== undefined && prompt.image !== null,
+    audio: prompt.audio !== undefined && prompt.audio !== null,
+    embeddedContext: prompt.embeddedContext !== undefined && prompt.embeddedContext !== null,
+    reported: result.capabilities !== undefined,
+    childSessionUpdates: false,
+    agentName: displayName(result.info),
+    ...(result.info?.name ? { agentId: result.info.name } : {}),
+    v2: true,
+  };
 }

@@ -28,14 +28,17 @@ import {
   type ClientConnection,
   type Stream,
 } from '@agentclientprotocol/sdk';
+import { client as sdkClientV2 } from '@agentclientprotocol/sdk/experimental/v2';
 
 import {
   CLIENT_CAPABILITIES,
   NO_CAPABILITIES,
   clientCallbackSupport,
   effectiveCapabilities,
+  effectiveCapabilitiesV2,
   type EffectiveCapabilities,
 } from './capabilities.js';
+import { ACP_V2, v2ElicitationToV1, v2PermissionToV1, v2UpdateToV1 } from './v2.js';
 import type {
   ContentBlock,
   ElicitationRequest,
@@ -299,6 +302,12 @@ export class AcpClient extends EventEmitter<AcpEvents> {
   private conn: ClientConnection | null = null;
   private closed = false;
   private caps: EffectiveCapabilities | null = null;
+  private v2 = false;
+  private readonly v2Turns = new Map<
+    string,
+    { resolve: (value: PromptResponse) => void; reject: (error: Error) => void; timer?: NodeJS.Timeout }
+  >();
+  private readonly v2Ignored = new Set<string>();
   private agentVersion: string | undefined;
   private pendingRecordedFrames: JsonRpcMessage[] = [];
   private recordFlushed = false;
@@ -364,53 +373,8 @@ export class AcpClient extends EventEmitter<AcpEvents> {
     // SDK's own `LineBuffer` (incremental, with a frame-size cap), and the connection below
     // owns JSON-RPC correlation. `onStdout` is kept for the frame recorder only: recording
     // wants the raw frames verbatim, which a decoded connection no longer exposes.
-    this.conn = sdkClient()
-      .onRequest('session/request_permission', async (context) =>
-        this.answerPermission((context.params ?? {}) as RequestPermissionRequest),
-      )
-      // The SDK's generated `CreateElicitationResponse` is a stricter nominal type than the
-      // protocol needs; ours carries exactly the same two fields (`action`, `content`) and
-      // is what the rest of this repo speaks, so the cast is at the boundary and nowhere else.
-      .onRequest('elicitation/create', async (context) =>
-        (await this.answerElicitation((context.params ?? {}) as ElicitationRequest)) as never,
-      )
-      // ★ Iron rule 3 ("never degrade silently") needs a catch-all: the SDK dispatches
-      // `session/update` to our typed handler, and an update whose `sessionUpdate` value we
-      // do not know would be dropped without a word. This records anything the specific
-      // handlers did not claim, so a new variant shows up in the log instead of on a blank
-      // screen.
-      .onNotification('*', async (context) => {
-        const { method, params } = context as { method?: string; params?: unknown };
-        if (method === 'session/update') return; // handled below
-        if (method === CHILD_UPDATE_METHOD) {
-          const p = (params ?? {}) as { rootSessionId?: unknown };
-          if (typeof p.rootSessionId === 'string') {
-            this.emit('child', p.rootSessionId, p as ChildSessionEvent);
-          } else {
-            this.emit('log', `[acp] ${CHILD_UPDATE_METHOD} without rootSessionId; ignored`);
-          }
-          return;
-        }
-        this.emit('log', `[acp] notification ${String(method ?? '(unknown)')} has no handler`);
-      })
-      .onNotification('session/update', async (context) => {
-        const params = (context.params ?? {}) as { sessionId?: string; update?: unknown; _meta?: unknown };
-        if (typeof params.sessionId !== 'string' || params.update === undefined) return;
-        const variant = (params.update as { sessionUpdate?: unknown }).sessionUpdate;
-        if (typeof variant !== 'string') {
-          this.emit('log', '[acp] session/update without a sessionUpdate discriminator; ignored');
-          return;
-        }
-        await this.onUpdate(params.sessionId, params.update as SessionUpdate, params._meta);
-      })
-      .connect(
-        this.traced(
-          ndJsonStream(
-            Writable.toWeb(this.child.stdin) as WritableStream<Uint8Array>,
-            Readable.toWeb(this.child.stdout) as ReadableStream<Uint8Array>,
-          ),
-        ),
-      );
+    const wantV2 = this.protocolVersion >= ACP_V2;
+    this.conn = this.openConnection(wantV2);
 
 
     this.child.stderr.setEncoding('utf8');
@@ -440,6 +404,66 @@ export class AcpClient extends EventEmitter<AcpEvents> {
       }
       this.emit('exit', { code, signal });
     });
+  }
+
+  /**
+   * Open the SDK connection. v2's update union includes `state_update` and the upsert variants,
+   * which the v1 SDK correctly rejects; use the v2 SDK only when the caller asked for v2 so v1's
+   * validation and behaviour remain byte-identical.
+   */
+  private openConnection(v2: boolean): ClientConnection {
+    const app: any = v2 ? sdkClientV2() : sdkClient();
+    app.onRequest('session/request_permission', async (context: { params?: unknown }) => {
+      const raw = (context.params ?? {}) as Record<string, unknown>;
+      return this.answerPermission(
+        (v2 ? v2PermissionToV1(raw) : raw) as unknown as RequestPermissionRequest,
+      );
+    });
+    app.onRequest('elicitation/create', async (context: { params?: unknown }) => {
+      const raw = (context.params ?? {}) as Record<string, unknown>;
+      return (await this.answerElicitation(
+        v2 ? v2ElicitationToV1(raw) : (raw as unknown as ElicitationRequest),
+      )) as never;
+    });
+    app.onNotification('*', async (context: { method?: string; params?: unknown }) => {
+      const { method, params } = context;
+      if (method === 'session/update') return;
+      if (method === CHILD_UPDATE_METHOD) {
+        const p = (params ?? {}) as { rootSessionId?: unknown };
+        if (typeof p.rootSessionId === 'string') this.emit('child', p.rootSessionId, p as ChildSessionEvent);
+        else this.emit('log', `[acp] ${CHILD_UPDATE_METHOD} without rootSessionId; ignored`);
+        return;
+      }
+      this.emit('log', `[acp] notification ${String(method ?? '(unknown)')} has no handler`);
+    });
+    app.onNotification('session/update', async (context: { params?: unknown }) => {
+      const params = (context.params ?? {}) as { sessionId?: string; update?: unknown; _meta?: unknown };
+      if (typeof params.sessionId !== 'string' || params.update === undefined) return;
+      const variant = (params.update as { sessionUpdate?: unknown }).sessionUpdate;
+      if (typeof variant !== 'string') {
+        this.emit('log', '[acp] session/update without a sessionUpdate discriminator; ignored');
+        return;
+      }
+      await this.onUpdate(params.sessionId, params.update as SessionUpdate, params._meta);
+    });
+    return app.connect(
+      this.traced(
+        ndJsonStream(
+          Writable.toWeb(this.child.stdin) as WritableStream<Uint8Array>,
+          Readable.toWeb(this.child.stdout) as ReadableStream<Uint8Array>,
+        ),
+      ),
+    ) as ClientConnection;
+  }
+
+  /** Complete a v2 prompt only on an idle transition with a stop reason. */
+  private settleV2Turn(sessionId: string, update: Record<string, unknown>): void {
+    const waiter = this.v2Turns.get(sessionId);
+    if (!waiter) return;
+    if (update['state'] !== 'idle' || typeof update['stopReason'] !== 'string') return;
+    if (waiter.timer) clearTimeout(waiter.timer);
+    this.v2Turns.delete(sessionId);
+    waiter.resolve({ stopReason: update['stopReason'] });
   }
 
   /** The sentence for "the command is not there", naming it so the user can install it. */
@@ -479,17 +503,34 @@ export class AcpClient extends EventEmitter<AcpEvents> {
    * agent supports, and guessing is how hangs happen.
    */
   async initialize(): Promise<EffectiveCapabilities> {
-    const result = await this.request<InitializeResponse>('initialize', {
-      protocolVersion: this.protocolVersion,
-      // Only what has a path behind it. See CLIENT_CAPABILITIES.
-      clientCapabilities: CLIENT_CAPABILITIES,
-    });
-    this.caps = effectiveCapabilities(result);
-    const info = (result as { agentInfo?: { version?: unknown } }).agentInfo;
+    const wantV2 = this.protocolVersion >= ACP_V2;
+    const result = await this.request<Record<string, unknown>>(
+      'initialize',
+      wantV2
+        ? {
+            protocolVersion: ACP_V2,
+            info: { name: 'oc-acp-client', version: '0.5.0' },
+            // v2 has no client fs/terminal execution; only form elicitation is advertised.
+            capabilities: { elicitation: { form: {} } },
+          }
+        : {
+            protocolVersion: this.protocolVersion,
+            // Only what has a path behind it. See CLIENT_CAPABILITIES.
+            clientCapabilities: CLIENT_CAPABILITIES,
+          },
+    );
+    const negotiated = typeof result['protocolVersion'] === 'number' ? result['protocolVersion'] : 1;
+    this.v2 = negotiated === ACP_V2;
+    this.caps = this.v2
+      ? effectiveCapabilitiesV2(result as never)
+      : effectiveCapabilities(result as InitializeResponse);
+    const info = this.v2
+      ? (result['info'] as { version?: unknown } | undefined)
+      : (result as { agentInfo?: { version?: unknown } }).agentInfo;
     if (typeof info?.version === 'string') this.agentVersion = info.version;
     // The header needs the agent's name, which only exists after this response.
     this.flushRecordedFrames();
-    this.emit('log', `initialized: ${JSON.stringify(this.caps)}`);
+    this.emit('log', `initialized${this.v2 ? ' (ACP v2)' : ''}: ${JSON.stringify(this.caps)}`);
     return this.caps;
   }
 
@@ -800,7 +841,10 @@ export class AcpClient extends EventEmitter<AcpEvents> {
       throw new AcpMethodNotFound('session/resume');
     }
     this.knownSessionIds.add(sessionId);
-    const result = await this.request<SessionNewResponse>('session/resume', { sessionId, cwd });
+    const result = await this.request<SessionNewResponse>(
+      'session/resume',
+      this.v2 ? { sessionId, cwd, mcpServers: [] } : { sessionId, cwd },
+    );
     const state = this.catalog(sessionId);
     const prevOptions = state.configOptions;
     state.configOptions = result.configOptions ?? [];
@@ -840,11 +884,39 @@ export class AcpClient extends EventEmitter<AcpEvents> {
   }
 
   async prompt(sessionId: string, prompt: ContentBlock[]): Promise<PromptResponse> {
-    return this.request<PromptResponse>(
-      'session/prompt',
-      { sessionId, prompt },
-      this.promptTimeoutMs > 0 ? this.promptTimeoutMs : null,
-    );
+    if (!this.v2) {
+      return this.request<PromptResponse>(
+        'session/prompt',
+        { sessionId, prompt },
+        this.promptTimeoutMs > 0 ? this.promptTimeoutMs : null,
+      );
+    }
+    // v2 acknowledges insertion; the turn ends on idle `state_update`. Install the waiter first
+    // so an update that races the response is not lost.
+    const result = new Promise<PromptResponse>((resolve, reject) => {
+      const timer =
+        this.promptTimeoutMs > 0
+          ? setTimeout(() => {
+              this.v2Turns.delete(sessionId);
+              reject(new AcpError('timed out waiting for the v2 turn to become idle', 'prompt-timeout'));
+            }, this.promptTimeoutMs)
+          : undefined;
+      this.v2Turns.set(sessionId, { resolve, reject, ...(timer ? { timer } : {}) });
+    });
+    try {
+      const acknowledged = await this.request<Record<string, unknown>>(
+        'session/prompt',
+        { sessionId, prompt },
+        this.promptTimeoutMs > 0 ? this.promptTimeoutMs : null,
+      );
+      this.emit('log', `[acp] v2 prompt accepted ${String(acknowledged['messageId'] ?? '')}`.trim());
+      return await result;
+    } catch (error) {
+      const waiter = this.v2Turns.get(sessionId);
+      if (waiter?.timer) clearTimeout(waiter.timer);
+      this.v2Turns.delete(sessionId);
+      throw error;
+    }
   }
 
   /**
@@ -1305,6 +1377,23 @@ export class AcpClient extends EventEmitter<AcpEvents> {
   ]);
 
   private async onUpdate(sessionId: string, update: SessionUpdate, paramsMeta?: unknown): Promise<void> {
+    if (this.v2) {
+      const raw = update as unknown as Record<string, unknown>;
+      if (raw['sessionUpdate'] === 'state_update') {
+        this.settleV2Turn(sessionId, raw);
+        return;
+      }
+      const converted = v2UpdateToV1(raw);
+      if (!converted) {
+        const kind = String(raw['sessionUpdate']);
+        if (!this.v2Ignored.has(kind)) {
+          this.v2Ignored.add(kind);
+          this.emit('log', `[acp] v2 update ignored by the v1 translator: ${kind}`);
+        }
+        return;
+      }
+      update = converted;
+    }
     // ★ Iron rule 3. The SDK's generated type lists the variants that exist TODAY; an agent
     // running a newer (or its own) revision can send one we have never heard of, and the
     // type cannot stop that at runtime. Say so in the log — the alternative is a silent
