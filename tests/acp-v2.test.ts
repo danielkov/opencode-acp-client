@@ -30,6 +30,95 @@ describe('ACP v2 dual stack', () => {
     }
   });
 
+  it('adapts a v2 permission request to the v1 handler and settles the turn', async () => {
+    let seen: { toolCall?: { toolCallId?: string } } | undefined;
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [FAKE_V2],
+      protocolVersion: 2,
+      env: { FAKE_V2_PERMISSION: '1' },
+      promptTimeoutMs: 5000,
+      onLog: () => undefined,
+    });
+    try {
+      await client.initialize();
+      client.onPermission(async (req) => {
+        seen = req as never;
+        return { outcome: { outcome: 'selected', optionId: 'allow' } };
+      });
+      const session = await client.newSession(process.cwd());
+      const result = await client.prompt(session.sessionId, [{ type: 'text', text: 'hi' }]);
+      expect(result.stopReason).toBe('end_turn');
+      expect(seen?.toolCall?.toolCallId).toBe('tool_1');
+    } finally {
+      await client.dispose();
+    }
+  });
+
+  it('adapts a v2 form elicitation to the v1 handler', async () => {
+    let seen: { requestedSchema?: { properties?: Record<string, unknown> } } | undefined;
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [FAKE_V2],
+      protocolVersion: 2,
+      env: { FAKE_V2_ELICIT: '1' },
+      promptTimeoutMs: 5000,
+      onLog: () => undefined,
+    });
+    try {
+      await client.initialize();
+      client.onElicitation(async (req) => {
+        seen = req as never;
+        return { action: 'accept', content: { value: 'ok' } };
+      });
+      const session = await client.newSession(process.cwd());
+      const result = await client.prompt(session.sessionId, [{ type: 'text', text: 'hi' }]);
+      expect(result.stopReason).toBe('end_turn');
+      expect(seen?.requestedSchema?.properties?.['value']).toBeDefined();
+    } finally {
+      await client.dispose();
+    }
+  });
+
+  it('normalises a v2 tool_call_update into the v1 tool surface', async () => {
+    const updates: Array<{ sessionUpdate?: string; toolCallId?: string; status?: string }> = [];
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [FAKE_V2],
+      protocolVersion: 2,
+      env: { FAKE_V2_TOOL: '1' },
+      promptTimeoutMs: 5000,
+      onLog: () => undefined,
+    });
+    try {
+      await client.initialize();
+      client.on('update', (_session, update) => updates.push(update as never));
+      const session = await client.newSession(process.cwd());
+      await client.prompt(session.sessionId, [{ type: 'text', text: 'hi' }]);
+      expect(updates.some((u) => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'tool_1')).toBe(true);
+    } finally {
+      await client.dispose();
+    }
+  });
+
+  it('resumes a v2 session with the v2 mcpServers shape', async () => {
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [FAKE_V2],
+      protocolVersion: 2,
+      promptTimeoutMs: 5000,
+      onLog: () => undefined,
+    });
+    try {
+      await client.initialize();
+      const session = await client.newSession(process.cwd());
+      const resumed = await client.resumeSession(session.sessionId, process.cwd());
+      expect(resumed.configOptions).toEqual([]);
+    } finally {
+      await client.dispose();
+    }
+  });
+
   it('keeps v1 negotiation unchanged when the caller asks for v1', async () => {
     const client = new AcpClient({
       command: process.execPath,

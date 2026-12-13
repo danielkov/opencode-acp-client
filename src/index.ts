@@ -571,6 +571,13 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       lastWasForwardedFlag = false;
       continue;
     }
+    // ★ ACP v2 is a Preview and opt-in. Keep v1 as the default so an installed opencode/TUI
+    // setup does not change behaviour; `--acp-v2` only asks the next ACP initialize for v2.
+    if (arg === '--acp-v2') {
+      process.env['OPENCODE_ACP_CLIENT_ACP_V2'] = '1';
+      lastWasForwardedFlag = false;
+      continue;
+    }
     // ★ `--completions <shell>` is OUR CLI tool, not the TUI's: it prints a static script for
     // the command surface below and exits without touching an agent. The shell names and the
     // flag spelling mirror opencode's; the command inventory is ours (see completions.ts).
@@ -1352,6 +1359,7 @@ export function printHelp(): void {
         // users at it would be advertising a trap.
         ['--server <url>', 'Attach the TUI to a bridge that is already running (probes it first)'],
         ['--standalone', 'Run with a private bridge in this process, instead of the background service'],
+        ['--acp-v2', 'Ask the ACP agent for protocol v2 (Preview); v1 remains the default'],
         ['--auto', 'Auto-approve permissions that are not explicitly denied (handed to the TUI)'],
         ['--prompt <text>', 'Prefill the composer (handed to the TUI)'],
         ['--version, -v', "Show this package's version"],

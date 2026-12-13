@@ -5,14 +5,34 @@ import readline from 'node:readline';
 let nextSession = 0;
 const session = () => `v2-session-${++nextSession}`;
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const update = (sessionId, value) =>
+  send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: value } });
 
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   let message;
   try { message = JSON.parse(line); } catch { return; }
+  if (message && message.id === 'elicit_1' && !message.method) {
+    const id = 'v2-session-1';
+    update(id, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'msg_agent_1',
+      content: { type: 'text', text: 'elicitation answered' },
+    });
+    setTimeout(() => update(id, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' }), 20);
+    return;
+  }
+  if (message && message.id === 'perm_1' && !message.method) {
+    const id = 'v2-session-1';
+    update(id, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'msg_agent_1',
+      content: { type: 'text', text: 'permission answered' },
+    });
+    setTimeout(() => update(id, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' }), 20);
+    return;
+  }
   if (!message || typeof message.method !== 'string') return;
   const reply = (result) => send({ jsonrpc: '2.0', id: message.id, result });
-  const update = (sessionId, value) =>
-    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: value } });
 
   if (message.method === 'initialize') {
     reply({
@@ -39,11 +59,61 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const id = message.params.sessionId;
     reply({ messageId: 'msg_user_1' });
     update(id, { sessionUpdate: 'state_update', state: 'running' });
+    if (process.env.FAKE_V2_PERMISSION === '1') {
+      send({
+        jsonrpc: '2.0',
+        id: 'perm_1',
+        method: 'session/request_permission',
+        params: {
+          sessionId: id,
+          title: 'Allow v2 tool?',
+          subject: { type: 'tool_call', toolCall: { toolCallId: 'tool_1', title: 'v2 tool', kind: 'execute' } },
+          options: [
+            { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+          ],
+        },
+      });
+      return;
+    }
+    if (process.env.FAKE_V2_ELICIT === '1') {
+      send({
+        jsonrpc: '2.0',
+        id: 'elicit_1',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: id,
+          message: 'Need a value',
+          requestedSchema: { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] },
+        },
+      });
+      return;
+    }
     update(id, {
       sessionUpdate: 'agent_message_chunk',
       messageId: 'msg_agent_1',
       content: { type: 'text', text: 'hello from ACP v2' },
     });
+    if (process.env.FAKE_V2_TOOL === '1') {
+      update(id, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'tool_1',
+        title: 'echo v2',
+        kind: 'execute',
+        status: 'pending',
+        rawInput: { command: 'echo v2' },
+      });
+      update(id, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'tool_1',
+        title: 'echo v2',
+        kind: 'execute',
+        status: 'completed',
+        rawInput: { command: 'echo v2' },
+        rawOutput: { output: 'v2', exitCode: 0 },
+      });
+    }
     setTimeout(() => update(id, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' }), 20);
     return;
   }
