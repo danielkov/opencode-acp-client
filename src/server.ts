@@ -840,6 +840,22 @@ export class BridgeServer {
     // (CORS headers and the OPTIONS preflight are answered above, before the password gate — see
     // the comment there.)
 
+    const unsupported = BridgeServer.unsupportedHelperFeature(path);
+    if (unsupported !== undefined) {
+      // These are opencode-helper features with no ACP counterpart. Answering a shaped 200/[] made
+      // a click look like a silent success; a 501 with a readable body lets the client's toast name
+      // the unsupported feature, and the header/log make the same fact visible outside the page.
+      const message =
+        `${unsupported} is not supported by oc-acp-client: it belongs to the opencode helper and has no ACP counterpart.`;
+      res.writeHead(501, {
+        'content-type': 'application/json',
+        'x-oc-acp-client-unsupported': unsupported,
+      });
+      res.end(JSON.stringify({ name: 'UnsupportedFeatureError', message, data: { feature: unsupported, path } }));
+      this.log(`[bridge] unsupported helper feature: ${method} ${path} (${unsupported})`);
+      return;
+    }
+
     // ── events ────────────────────────────────────────────────────────────
     if (path === '/api/event' && method === 'GET') {
       const response = this.hub.connect({
@@ -1944,6 +1960,17 @@ export class BridgeServer {
     '})',
     '',
   ].join('\n');
+
+  /** Helper-only feature families this product deliberately does not proxy. */
+  private static unsupportedHelperFeature(path: string): string | undefined {
+    if (path.startsWith('/api/experimental/artifacts')) return 'artifacts';
+    if (path.startsWith('/api/experimental/blob')) return 'blob';
+    if (path.startsWith('/api/experimental/automation')) return 'automation';
+    if (path.startsWith('/api/experimental/push')) return 'push';
+    if (path.startsWith('/api/experimental/machine')) return 'machine';
+    if (path.startsWith('/api/experimental/space')) return 'space';
+    return undefined;
+  }
 
   /**
    * Local opencode runtime features that belong to this agent's helper: config/plugins, MCP,

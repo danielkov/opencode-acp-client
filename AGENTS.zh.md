@@ -74,7 +74,11 @@ ACP 的稳定 schema：`https://github.com/agentclientprotocol/agent-client-prot
 3. **不静默降级。** 未知 HTTP 路由 → **记 `[bridge] unhandled route:` 并回一个形状正确的空信封**（不是 404 ✗；
    只有未知的**会话 GET 子路由**才 404、未知的**会话 POST 动词**回 204 ✓）；未知 `session/update` → 记日志；
    未宣告的能力不尝试。**宁可吵闹的真相，不要安静的猜测**（README「Design rules」的原话）：
-   这是缺口被发现、而不是"渲染成空白"的唯一途径。
+   这是缺口被发现、而不是"渲染成空白"的唯一途径。**已知的 helper 专属功能族**
+   （`artifacts`、`blob`、`automation`、`push`、`machine`、`space`）是登记过的例外：返回
+   `501 UnsupportedFeatureError`、可读消息和 `x-oc-acp-client-unsupported` 头，而不是形状正确的
+   200/[]；否则一次点击看起来像静默成功。Plugin RPC 保持 `{output:null}`（TUI 每次切会话都会探测，
+   501 只会变成噪音）。
 4. **UI 适配层的两条硬规则**（[docs/PROTOCOL.md](docs/PROTOCOL.md) 末尾）：`session.text.*` / `session.tool.*`
    只**编辑**行，行不存在就**丢弃**事件 → **`session.step.started` 与 `session.tool.input.started` 必须先发**
    （只有它们创建行）；**回合结束必须关闭所有 open part**，否则转圈永不停止。

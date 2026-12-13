@@ -78,7 +78,11 @@ the stable ACP schema: `https://github.com/agentclientprotocol/agent-client-prot
    Current site: `onRequest` in `src/acp/client.ts`.
 3. **Never degrade silently.** Unknown HTTP route → log `[bridge] unhandled route:` and answer a well-shaped
    empty envelope (**not** 404 ✗; only an unknown **session GET sub-route** is a 404, and an unknown **session POST
-   verb** answers 204 ✓); unknown `session/update` → log it;
+   verb** answers 204 ✓); unknown `session/update` → log it. The **known helper-only feature families**
+   (`artifacts`, `blob`, `automation`, `push`, `machine`, `space`) are the registered exception: they answer
+   `501 UnsupportedFeatureError` with a readable message and the `x-oc-acp-client-unsupported` header, because
+   a shaped 200/[] made a click look like a silent success. Plugin RPC stays `{output:null}` (the client calls it
+   on every session switch; a 501 there would be noise, not clarity);
    never attempt an unadvertised capability. **Prefer a noisy truth to a quiet guess** (the README's "Design rules", verbatim):
    that is the only way a gap gets found instead of "rendering as blank".
 4. **The two hard rules of the UI adapter** (end of [docs/PROTOCOL.md](docs/PROTOCOL.md)): `session.text.*` / `session.tool.*`

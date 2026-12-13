@@ -13,6 +13,10 @@
 - **`service stop` 不再把 Linux 僵尸进程当成活着的服务。** 在 PID 1 不回收孤儿的容器上
   （在 5090 机器上实测），服务其实已死、注册也已删除，但 `kill(pid, 0)` 仍回答“存在”；
   `isAlive` 现在读 `/proc` 的进程状态，把 `Z` 当作已退出。
+- **helper 专属功能现在会明确报不支持，而不是看起来成功。** `artifacts`、`blob`、`automation`、`push`、
+  `machine`、`space` 路由返回 `501 UnsupportedFeatureError`，带可读消息和
+  `x-oc-acp-client-unsupported` 头；客户端可以显示消息而不是空列表/静默成功。Plugin RPC 仍返回
+  `{output:null}`，因为 TUI 在每次会话切换时都会探测它。
 - **每个 agent 一个 helper；project 与 worktree 都由 helper 拥有。** service 为每个 agent 启动独立的
   `opencode serve`，`state/data/cache`（包括 `opencode.db` 和 worktree 存储）隔离，config 共享。
   `/api/location`、`/api/project`、`/api/project/current`、`/api/worktree*` 直接代理到该 agent 的

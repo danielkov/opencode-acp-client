@@ -278,7 +278,22 @@ most `/tui/*`, `/log`, `/auth/:id`, `/find*`, `/file*`, `/experimental/tool*`.
 
 Unknown `/api/*` reads answer a well-formed empty envelope rather than 404,
 because the client dereferences `.location` off response bodies unconditionally.
-The `[bridge] unhandled route: …` log line is still the real signal.
+The `[bridge] unhandled route: …` log line is still the real signal for genuinely unknown routes.
+
+Known helper-only feature families answer explicitly instead of looking like an empty success:
+
+| Route family | Answer |
+|---|---|
+| `/api/experimental/artifacts*` | `501` `{name:"UnsupportedFeatureError", message:"… no ACP counterpart"}` + `x-oc-acp-client-unsupported: artifacts` |
+| `/api/experimental/blob*` | same, feature `blob` |
+| `/api/experimental/automation*` | same, feature `automation` |
+| `/api/experimental/push*` | same, feature `push` |
+| `/api/experimental/machine*` | same, feature `machine` |
+| `/api/experimental/space*` | same, feature `space` |
+
+`/api/rpc/{rpcID}/{method}` is intentionally different: it answers `{output:null}` with a log line, because the
+TUI calls it on session switches and a `501` would produce a toast on every switch. It is a known no-op, not a
+silent unsupported feature.
 
 ### Write requests whose body we do not consume
 

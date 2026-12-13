@@ -15,6 +15,10 @@ know what changed.
   PID 1 does not reap orphans (measured on the 5090 host), the service was already dead and its
   registration gone, but `kill(pid, 0)` still answered "exists"; `isAlive` now reads the process
   state from `/proc` and treats `Z` as gone.
+- **Helper-only features now fail loudly instead of looking empty.** `artifacts`, `blob`, `automation`, `push`,
+  `machine` and `space` routes answer `501 UnsupportedFeatureError` with a readable message and an
+  `x-oc-acp-client-unsupported` header; the client can show the message instead of an empty list/no-op.
+  Plugin RPC remains `{output:null}` because the TUI probes it on session switches.
 - **One helper per agent; project and worktree are helper-owned.** The service now starts a
   separate `opencode serve` for each agent, with isolated `state/data/cache` (including its own
   `opencode.db` and worktree store) and the shared config. `/api/location`, `/api/project`,

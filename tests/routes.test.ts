@@ -151,6 +151,25 @@ describe('the surface the client boots against', () => {
     }
   });
 
+  it('names helper-only features as unsupported instead of silently answering []', async () => {
+    const url = await start();
+    for (const route of [
+      '/api/experimental/artifacts',
+      '/api/experimental/blob',
+      '/api/experimental/automation',
+      '/api/experimental/push',
+      '/api/experimental/machine',
+      '/api/experimental/space/write',
+    ]) {
+      const response = await fetch(`${url}${route}`, { method: 'POST' });
+      expect(response.status, route).toBe(501);
+      expect(response.headers.get('x-oc-acp-client-unsupported'), route).toBeTruthy();
+      const body = (await response.json()) as { name?: string; message?: string };
+      expect(body.name).toBe('UnsupportedFeatureError');
+      expect(body.message).toContain('not supported by oc-acp-client');
+    }
+  });
+
   it('keeps the envelope location to `{directory}`, as the spec types it', async () => {
     const url = await start({}, undefined, process.cwd(), await helper());
     const body = (await (await fetch(`${url}/api/provider`)).json()) as {
