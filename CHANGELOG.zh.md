@@ -10,8 +10,8 @@
 
 ## 未发布
 
-- **ACP v2（Preview）自动探测，并与 v1 共存。** CLI 默认对每个 agent 探测一次 v2，失败自动回退
-  v1；`--acp-v2` / `--acp-v1` 可强制指定。v1 仍是探测失败时的默认路径，请求行为不变。v2 支持
+- **ACP v2（Preview）作为 v1 的 opt-in 同时支持。** `--acp-v2`（或
+  `OPENCODE_ACP_CLIENT_ACP_V2=1`）协商 v2；v1 仍是默认且保持不变。v2 支持
   session new/list/resume/delete、prompt 确认 + idle `state_update`、权限、form elicitation、
   config options 以及核心 transcript/tool/plan update；不支持的 v2 变体会记录日志，不会静默丢弃。
   见 [docs/ACP-V2.zh.md](docs/ACP-V2.zh.md)。

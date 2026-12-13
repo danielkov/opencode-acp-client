@@ -571,17 +571,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       lastWasForwardedFlag = false;
       continue;
     }
-    // ★ ACP v2 is a Preview. The CLI probes it by default; these flags force one version and
-    // skip the probe (and the extra throwaway initialize) when the operator already knows.
+    // ★ ACP v2 is a Preview and opt-in. Keep v1 as the default so an installed opencode/TUI
+    // setup does not change behaviour; `--acp-v2` only asks the next ACP initialize for v2.
     if (arg === '--acp-v2') {
       process.env['OPENCODE_ACP_CLIENT_ACP_V2'] = '1';
-      delete process.env['OPENCODE_ACP_CLIENT_ACP_AUTO'];
-      lastWasForwardedFlag = false;
-      continue;
-    }
-    if (arg === '--acp-v1') {
-      process.env['OPENCODE_ACP_CLIENT_ACP_V1'] = '1';
-      delete process.env['OPENCODE_ACP_CLIENT_ACP_AUTO'];
       lastWasForwardedFlag = false;
       continue;
     }
@@ -1366,8 +1359,7 @@ export function printHelp(): void {
         // users at it would be advertising a trap.
         ['--server <url>', 'Attach the TUI to a bridge that is already running (probes it first)'],
         ['--standalone', 'Run with a private bridge in this process, instead of the background service'],
-        ['--acp-v2', 'Force ACP v2 (Preview); otherwise the bridge probes v2 and falls back to v1'],
-        ['--acp-v1', 'Force ACP v1; skip the automatic v2 probe'],
+        ['--acp-v2', 'Ask the ACP agent for protocol v2 (Preview); v1 remains the default'],
         ['--auto', 'Auto-approve permissions that are not explicitly denied (handed to the TUI)'],
         ['--prompt <text>', 'Prefill the composer (handed to the TUI)'],
         ['--version, -v', "Show this package's version"],
@@ -3096,15 +3088,6 @@ async function main(options: { attachTo?: string } = {}): Promise<void> {
     return;
   }
   const args = parseArgs(process.argv.slice(2));
-  // Default: probe the agent for ACP v2 once, then fall back to v1. The explicit flags force a
-  // version and skip the probe. Tests/library callers that construct BridgeServer directly stay
-  // v1 unless they opt in.
-  if (
-    process.env['OPENCODE_ACP_CLIENT_ACP_V2'] !== '1' &&
-    process.env['OPENCODE_ACP_CLIENT_ACP_V1'] !== '1'
-  ) {
-    process.env['OPENCODE_ACP_CLIENT_ACP_AUTO'] = '1';
-  }
   if (args.completionShell) {
     process.stdout.write(completionScript(args.completionShell));
     process.stdout.write('\n');

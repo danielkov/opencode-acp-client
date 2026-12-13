@@ -51,7 +51,6 @@ const TOP_FLAGS = [
   '--server',
   '--standalone',
   '--acp-v2',
-  '--acp-v1',
   '--auto',
   '--prompt',
   '--completions',
