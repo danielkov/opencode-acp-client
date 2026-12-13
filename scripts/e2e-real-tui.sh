@@ -2538,12 +2538,13 @@ fi
 # Shared composer mode/model pickers for `MODE=mode-confirm` and `MODE=variant`.
 pick_bare_mode() {  # $1 = target mode regex (case-insensitive), matched on composer footer only
   local target="$1"
-  for _ in $(seq 1 6); do
+  # 20 attempts: the footer repaint under six-way gate load can exceed the old 2.4 s budget.
+  for _ in $(seq 1 20); do
     if tmux capture-pane -p -t "$CLIENT" 2>/dev/null | grep -E 'Bare (One|Two)' | tail -1 | grep -qiE "$target"; then
       return 0
     fi
     tmux send-keys -t "$CLIENT" BTab
-    sleep 0.4
+    sleep 0.5
   done
   echo "  ! timed out switching mode to $target" >&2
   tmux capture-pane -p -t "$CLIENT" 2>&1 | sed 's/^/  │ /' >&2
@@ -2558,11 +2559,15 @@ pick_bare_model() {  # $1 = 'Bare One' | 'Bare Two'
   # (2) KEYSTROKE PACING: let TUI process Ctrl+X leader before 'm'.
   sleep 0.2
   tmux send-keys -t "$CLIENT" m
+  # Wait for the MODAL first. `wait_for_pane "$target"` alone matches stale transcript text
+  # ("Switched model to Bare Two") and Enter can land before the picker exists, selecting the
+  # previously active model — measured under the gate's load.
+  wait_for_pane 'Search models' 'the model picker' 15 || return 1
   wait_for_pane "$target" "model picker showing $target" 15 || return 1
   tmux send-keys -t "$CLIENT" "$target"
   wait_for_pane_absent "$other" 5 || true
   tmux send-keys -t "$CLIENT" Enter
-  wait_for_pane_absent 'Select model' 15 || return 1
+  wait_for_pane_absent 'Search models' 15 || return 1
   if tmux capture-pane -p -t "$CLIENT" 2>/dev/null | grep -q 'Select variant'; then
     tmux send-keys -t "$CLIENT" Escape
     wait_for_pane_absent 'Select variant' 10 || return 1

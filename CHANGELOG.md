@@ -11,6 +11,19 @@ know what changed.
 
 ## Unreleased
 
+- **Mode/model switches confirm at switch time, and queued prompts survive cancel.** A paired
+  `POST /agent` + `POST /model` on an existing session now asks Keep/Switch before running the next
+  prompt. Keep, Esc and `/interrupt` preserve the agent's model and turn baseline, reconcile the
+  TUI/Web picker, and keep an already-delivered queued prompt in the inbox with an explicit notice
+  instead of silently dropping it. Mid-turn switches go to capable agents immediately; a rejection
+  emits the two-step `session.agent.selected` reconciliation and defers the requested mode until
+  turn end. `standardModes` also survives config/model updates for agents that advertise both mode
+  surfaces. (PR #39)
+- **Brand-new sessions no longer flash “Loading session history…” or eagerly spawn.** `GET
+  /api/session/:id/message` on a session whose `session/new`/config reconcile is still in flight
+  now returns `200 []` without a synthetic loading notice, and a read-only read of a lazy new
+  session no longer creates an ACP session. Failed restores and `--resume` records still load as
+  before. Regression coverage: `tests/startup-storm.test.ts`. (PR #40)
 - **`service stop` no longer mistakes a Linux zombie for a live service.** On a container whose
   PID 1 does not reap orphans (measured on the 5090 host), the service was already dead and its
   registration gone, but `kill(pid, 0)` still answered "exists"; `isAlive` now reads the process

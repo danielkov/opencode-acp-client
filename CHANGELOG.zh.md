@@ -10,6 +10,16 @@
 
 ## 未发布
 
+- **模式/模型切换改为切换时确认，排队 prompt 在取消后保留。** 已有会话上成对的
+  `POST /agent` + `POST /model` 现在会在下一条 prompt 运行前询问 Keep/Switch。Keep、Esc 和
+  `/interrupt` 会保留 agent 的模型与 turn baseline、校正 TUI/Web 选择器，并把已经交付中的排队
+  prompt 留在 inbox 并给出明确 notice，而不是静默丢弃。mid-turn 切换会立即发给支持的 agent；
+  被拒绝时通过两步 `session.agent.selected` 校正 footer，并把目标模式延迟到 turn 结束。
+  同时，同时暴露两种 mode 面的 agent 在 config/model 更新后仍保留 `standardModes`。（PR #39）
+- **新会话不再闪现“Loading session history…”或提前 spawn。** 当 `session/new`/config reconcile
+  仍在进行时，`GET /api/session/:id/message` 返回 `200 []`，不再发 synthetic loading notice；
+  对 lazy 新会话的只读读取也不会提前创建 ACP session。失败的恢复和 `--resume` 记录仍按原路径
+  加载。回归测试：`tests/startup-storm.test.ts`。（PR #40）
 - **`service stop` 不再把 Linux 僵尸进程当成活着的服务。** 在 PID 1 不回收孤儿的容器上
   （在 5090 机器上实测），服务其实已死、注册也已删除，但 `kill(pid, 0)` 仍回答“存在”；
   `isAlive` 现在读 `/proc` 的进程状态，把 `Z` 当作已退出。
