@@ -1900,6 +1900,14 @@ export class BridgeServer {
       noContent();
       return;
     }
+    if (path === '/api/experimental/flag' && method === 'GET') {
+      // The new Rust CLI probes this at startup. Return the spec's `{location,data}` envelope with
+      // the UI flags this bridge actually implements: none. An empty array (the unknown-route
+      // fallback) is the wrong shape; listing false is the honest answer and keeps Code Mode /
+      // MCP Apps from being advertised until they can be backed by an ACP session.
+      located({ full_codemode: false, mcp_apps: false });
+      return;
+    }
     if (path === '/api/experimental/migration/v1') {
       json({ status: 'completed' });
       return;

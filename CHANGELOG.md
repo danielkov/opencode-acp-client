@@ -11,6 +11,10 @@ know what changed.
 
 ## Unreleased
 
+- **The new Rust CLI's feature-flag probe gets the spec shape.** `GET /api/experimental/flag`
+  answers `{location,data:{full_codemode:false,mcp_apps:false}}` instead of the unknown-route
+  `[]`; the new CLI no longer logs an unhandled route, and Code Mode/MCP Apps are not advertised
+  until an ACP-backed implementation exists.
 - **Mode/model switches confirm at switch time, and queued prompts survive cancel.** A paired
   `POST /agent` + `POST /model` on an existing session now asks Keep/Switch before running the next
   prompt. Keep, Esc and `/interrupt` preserve the agent's model and turn baseline, reconcile the

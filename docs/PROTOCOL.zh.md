@@ -141,6 +141,7 @@ data: {"id":"evt_connected","type":"server.connected","data":{}}\n\n
 | `GET /api/vcs/base` | `{location, data:{name, ref, source}\|null}` —— 优先 `origin/HEAD`，否则 reflog 的 "Created from"，再否则 `main`/`master` |
 | `POST /api/vcs/init` | **501** `VcsInitNotSupportedError` —— 本桥不会在用户目录里执行 `git init` |
 | `POST /api/location/reload` | 204 —— `/reload`；桥的配置就是进程参数，没有可重载的东西 |
+| `GET /api/experimental/flag` | `{location, data:{full_codemode:false, mcp_apps:false}}` —— 新 Rust CLI 启动时的 UI feature-flag 探测；本桥不实现这两个功能，因此不能宣告为可用 |
 | `GET /api/skill` | `{location, data:[Skill.Info]}` —— 从配置 `.config/opencode/skill(s)`、工作区 `.opencode/skill(s)` 及跨智能体 `.agents/skills` + `.claude/skills` 目录（遵循目录软链）扫描真实技能，`/skills` 选择器才有内容可列；被附加的技能会在提示词前内联为 `<skill_content>` |
 | `GET /api/fs/list` | `{location, data:[{path, type}]}` —— 真实条目；TUI 的 `/cd` 补全靠它列目录，答空会让 Enter 永远提交不了 |
 | `GET /api/fs/read/*` | （代理给本地 opencode helper）文件的原样字节（`application/octet-stream`、`cache-control: no-store`），作用域限定在 `location[directory]`；404 用规范里的 JSON `FileNotFoundError`（文件不存在与 `..` 越界同样回答它）—— web/桌面端的文件面板与输入框的文件引用靠它读取，TUI 从不调用 |

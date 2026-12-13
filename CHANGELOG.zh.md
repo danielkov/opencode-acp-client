@@ -10,6 +10,9 @@
 
 ## 未发布
 
+- **新 Rust CLI 的 feature-flag 探测返回规范形状。** `GET /api/experimental/flag` 返回
+  `{location,data:{full_codemode:false,mcp_apps:false}}`，不再落到未知路由的 `[]`；新 Rust CLI
+  不再记录 unhandled route，Code Mode/MCP Apps 在具备 ACP 后端实现前不会被宣告为可用。
 - **模式/模型切换改为切换时确认，排队 prompt 在取消后保留。** 已有会话上成对的
   `POST /agent` + `POST /model` 现在会在下一条 prompt 运行前询问 Keep/Switch。Keep、Esc 和
   `/interrupt` 会保留 agent 的模型与 turn baseline、校正 TUI/Web 选择器，并把已经交付中的排队
