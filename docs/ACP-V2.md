@@ -2,22 +2,25 @@
 
 > [中文版](ACP-V2.zh.md)
 
-The bridge can speak **ACP v1 (default) and ACP v2 (Preview)** over the same stdio JSON-RPC
-transport. v2 is opt-in, so an installed TUI/service keeps its v1 behaviour.
+The bridge can speak **ACP v1 and ACP v2 (Preview)** over the same stdio JSON-RPC transport.
+By default the CLI probes the agent once for v2 and falls back to v1 if the probe fails; an
+installed v1 agent therefore keeps working without a flag.
 
-## How to opt in
+## Choosing the version
 
 ```bash
-# one foreground bridge / TUI
-oc-acp-client --acp-v2 -- <agent>
+# automatic (default): probe v2 once per agent, fall back to v1
+oc-acp-client -- <agent>
 
-# or, for a service/foreground process you start yourself
-OPENCODE_ACP_CLIENT_ACP_V2=1 oc-acp-client -- <agent>
+# force one version, skip the probe
+oc-acp-client --acp-v2 -- <agent>
+oc-acp-client --acp-v1 -- <agent>
 ```
 
-`--acp-v2` sets `OPENCODE_ACP_CLIENT_ACP_V2=1` for the process. A service that is already running
-was started with its own environment; set the variable on the service (or restart it with it) to
-make its bridges ask for v2.
+The environment equivalents are `OPENCODE_ACP_CLIENT_ACP_AUTO=1`,
+`OPENCODE_ACP_CLIENT_ACP_V2=1` and `OPENCODE_ACP_CLIENT_ACP_V1=1`. A service that is already running
+was started with its own environment; restart it (or set the variable before starting it) to change
+its probe behaviour.
 
 ## What is supported
 

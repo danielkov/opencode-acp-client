@@ -11,8 +11,9 @@ know what changed.
 
 ## Unreleased
 
-- **ACP v2 (Preview) is opt-in alongside v1.** `--acp-v2` (or `OPENCODE_ACP_CLIENT_ACP_V2=1`)
-  negotiates v2; v1 remains the default and is unchanged. v2 supports session new/list/resume/delete,
+- **ACP v2 (Preview) is auto-detected alongside v1.** The CLI probes v2 once per agent and falls
+  back to v1 automatically; `--acp-v2` / `--acp-v1` force a version. v1 remains the default for a
+  failed probe and its request path is unchanged. v2 supports session new/list/resume/delete,
   prompt acknowledgement + idle `state_update`, permissions, form elicitation, config options and
   the core transcript/tool/plan updates; unsupported v2 variants are logged rather than silently
   dropped. See [docs/ACP-V2.md](docs/ACP-V2.md).

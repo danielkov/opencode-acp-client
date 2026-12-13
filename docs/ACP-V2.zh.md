@@ -2,21 +2,23 @@
 
 > [English](ACP-V2.md)
 
-桥可以在同一条 stdio JSON-RPC transport 上说 **ACP v1（默认）和 ACP v2（Preview）**。
-v2 是 opt-in，已安装的 TUI/service 默认行为不变。
+桥可以在同一条 stdio JSON-RPC transport 上说 **ACP v1 和 ACP v2（Preview）**。
+CLI 默认先对该 agent 做一次 v2 探测，失败就回退到 v1；已安装的 v1 agent 不需要额外参数。
 
-## 如何启用
+## 选择版本
 
 ```bash
-# 前台 bridge / TUI
-oc-acp-client --acp-v2 -- <agent>
+# 自动（默认）：每个 agent 探测一次 v2，失败回退 v1
+oc-acp-client -- <agent>
 
-# 或自己启动 service/前台进程时
-OPENCODE_ACP_CLIENT_ACP_V2=1 oc-acp-client -- <agent>
+# 强制指定，跳过探测
+oc-acp-client --acp-v2 -- <agent>
+oc-acp-client --acp-v1 -- <agent>
 ```
 
-`--acp-v2` 会给当前进程设置 `OPENCODE_ACP_CLIENT_ACP_V2=1`。已经运行的 service 使用它自己的
-环境；要让 service 里的 bridge 说 v2，需要在 service 的环境里设置并重启它。
+对应的环境变量是 `OPENCODE_ACP_CLIENT_ACP_AUTO=1`、`OPENCODE_ACP_CLIENT_ACP_V2=1`、
+`OPENCODE_ACP_CLIENT_ACP_V1=1`。已经运行的 service 使用它自己的环境；需要重启 service，或在启动
+service 前设置变量，才能改变它的探测行为。
 
 ## 已支持
 

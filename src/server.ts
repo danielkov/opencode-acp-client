@@ -367,6 +367,8 @@ export class BridgeServer {
    * process is shared.
    */
   private readonly pools = new Map<string, AcpClient>();
+  /** Probe results for auto ACP version selection, keyed by executable + args. */
+  private readonly acpVersions = new Map<string, Promise<number>>();
   /**
    * Initialization promise per pooled agent program. The pool is shared by every session of the
    * same agent, and it is inserted BEFORE `initialize()` resolves so two tabs cannot spawn two
@@ -7175,6 +7177,50 @@ export class BridgeServer {
   }
 
   /**
+   * Pick the ACP version for a new pooled connection.
+   *
+   * `OPENCODE_ACP_CLIENT_ACP_AUTO=1` (set by the CLI by default) probes once per agent by
+   * initializing a throwaway v2 connection: v2 agents answer v2, v1 agents reject the v2
+   * initialize and are retried with v1. An explicit `acpProtocolVersion`/`--acp-v2`/`--acp-v1`
+   * bypasses the probe.
+   */
+  private async acpProtocolVersionFor(key: string, executable: string, binding: AgentBinding): Promise<number> {
+    if (this.options.acpProtocolVersion !== undefined) return this.options.acpProtocolVersion;
+    if (process.env['OPENCODE_ACP_CLIENT_ACP_V2'] === '1') return 2;
+    if (process.env['OPENCODE_ACP_CLIENT_ACP_V1'] === '1') return 1;
+    if (process.env['OPENCODE_ACP_CLIENT_ACP_AUTO'] !== '1') return 1;
+    const cached = this.acpVersions.get(key);
+    if (cached) return await cached;
+    const probe = (async (): Promise<number> => {
+      const client = new AcpClient({
+        command: executable,
+        args: binding.args,
+        cwd: this.options.directory,
+        env: this.options.env,
+        protocolVersion: 2,
+        requestTimeoutMs: 20_000,
+        onLog: (line) => this.log(`[acp-probe] ${line}`),
+      });
+      try {
+        const caps = await client.initialize();
+        const version = caps.v2 ? 2 : 1;
+        this.log(`[bridge] ACP version probe for ${agentBindingLabel(binding)}: v${version}`);
+        return version;
+      } catch (error) {
+        this.log(
+          `[bridge] ACP v2 probe failed for ${agentBindingLabel(binding)}; using v1: ` +
+            `${error instanceof Error ? error.message : String(error)}`,
+        );
+        return 1;
+      } finally {
+        await client.dispose().catch(() => undefined);
+      }
+    })();
+    this.acpVersions.set(key, probe);
+    return await probe;
+  }
+
+  /**
    * Bring this record's agent (and, when it has to, its ACP session) up.
    *
    * `options.create` is the permission to run `session/new` for a record whose restore
@@ -7239,14 +7285,13 @@ export class BridgeServer {
           this.log(`[bridge] reusing the '${agentBindingLabel(binding)}' connection for ${record.session.id}`);
           existing = pooled;
         } else {
+          const protocolVersion = await this.acpProtocolVersionFor(key, executable, binding);
           const created = new AcpClient({
             command: executable,
             args: binding.args,
             cwd: (record.directory ?? this.options.directory),
             env: this.options.env,
-            protocolVersion:
-              this.options.acpProtocolVersion ??
-              (process.env['OPENCODE_ACP_CLIENT_ACP_V2'] === '1' ? 2 : 1),
+            protocolVersion,
             onLog: (line) => this.log(this.formatAcpLog(line)),
           });
           this.wireAgentLogging(created);
