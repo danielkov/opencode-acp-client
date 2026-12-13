@@ -99,30 +99,35 @@ SESSION-LIFECYCLE.zh.md。
 
 **不做**：重新实现 opencode 自己的产品功能（推送、共享空间、云会话）—— 那属于 agent/服务端，不属于本桥。
 
-## 4. 支持 ACP 的 HTTP transport
+## 4. 跟踪 ACP 的远程 HTTP/WebSocket transport（RFD）
 
-**做什么**：现在 `oc-acp-client -- <命令>` **只能接能以命令启动、说 ACP stdio 的 agent** ——
-桥把那条命令进程的 stdin/stdout 当作 ACP 通道。ACP 规范里还有第二种 transport（HTTP），我们没有实现，
-所以**只提供 HTTP 的 ACP agent 接不了**。
+**是什么**：ACP 目前（v1 和 v2 Preview）**唯一正式的 transport 是 stdio**。远程 transport 仍然是
+一个 **Active RFD**，不是协议功能：同一个 `/acp` endpoint 上的 Streamable HTTP（长连接 SSE）加
+WebSocket upgrade、HTTP/2、cookie、`Acp-Connection-Id` / `Acp-Session-Id` headers。在 RFD 稳定前，
+并不存在“只提供 HTTP 的 ACP agent”可以让这个桥去支持。
 
-**为什么不做（现在）**：
+**为什么现在不做：**
 
-1. **几乎所有 ACP agent 都提供 stdio**：ACP 的主要客户端是 Zed，它走 stdio，所以 agent 侧的 stdio
-   支持是常态；我们列出的 13 个全是 stdio。
-2. **一个 session 只有一种 transport**：接 HTTP 不是"多一条管道"，而是另一套连接生命周期（谁监听、
-   谁重连、断开算不算结束）—— 和 stdio 那条"进程在，通道就在；进程死，立刻知道"的模型完全不同，
-   要重新想清楚整条错误处理链。
-3. **没有真实的 HTTP-only agent 可以用来验证**。按本仓的规矩，没验证过的能力不写进宣称
-   （`AGENTS.md` 非协商条款 1）。
+1. **规范还没定。** RFD 仍是 Active，v2 Preview 明确不包含远程 transport，形状还会变；现在实现等于
+   实现一个 draft。
+2. **没有官方 agent 可验证。** RFD 的参考实现计划在 Goose，仍在进行中；现实中的 custom HTTP
+   transport 互不兼容。本仓不宣称没有实测过的能力（`AGENTS.md` 非协商条款 1）。
+3. **生命周期还没定。** 谁监听 `/acp`、`Acp-Connection-Id` / `Acp-Session-Id` 如何映射到 session、
+   断线重连是否恢复、SSE 与 WebSocket 两种 profile 如何共存、认证/cookie 如何组合，都还没有定论。
 
-**动手前要先答的问题**：
+**RFD 稳定后要先回答：**
 
-1. 谁起这个 HTTP 端点？用户自己起（我们只连），还是我们也负责起？
-2. `-s`/`-c` 用的 session map 是"我们记得的 id → agent 的 id"，HTTP 那边有没有同样的概念？
-3. 断线重连算不算新会话？ACP 的 HTTP transport 有没有 resume 语义？
-4. 一个 agent 同时提供两种 transport 时，怎么选、要不要让用户选？
+1. transport 是否已经稳定？客户端必须支持哪些 profile（Streamable HTTP、WebSocket，还是两者）？
+2. `/acp` 由用户的 agent 提供，还是由本桥提供？connection id / session id 如何分配和校验？
+3. 断线重连是继续 session，还是新建？HTTP 下的 resume/replay 语义是什么？
+4. session map 里的“可见 id ↔ agent id”如何映射到 HTTP identity model？
+5. 与现实中已有的 custom transport 如何共存？
 
-**参考**：<https://agentclientprotocol.com/protocol/v1/overview>（transport 一节）。
+**参考**：
+
+- [Streamable HTTP & WebSocket Transport RFD](https://agentclientprotocol.com/rfds/streamable-http-websocket-transport)
+- [v2 Transports](https://agentclientprotocol.com/protocol/v2/transports)
+- [ACP v2 Preview — 远程 transport 不在其中](https://agentclientprotocol.com/announcements/acp-v2-preview)
 
 ## 记录之外
 

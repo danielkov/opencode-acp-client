@@ -190,34 +190,40 @@ that `fs/read` and `vcs` already follow.
 **Not planned**: re-implementing opencode's own product features (push notifications, shared spaces,
 cloud sessions) — they belong to the agent/server side, not to this bridge.
 
-## 5. Support ACP's HTTP transport
+## 5. Track ACP's remote HTTP/WebSocket transport (RFD)
 
-**What.** Today `oc-acp-client -- <command>` can only drive an agent that **starts as a command and
-speaks ACP over stdio** — the bridge treats that process's stdin/stdout as the ACP channel. ACP
-defines a second transport (HTTP) which is not implemented here, so an agent that offers only HTTP
-cannot be driven.
+**What it is.** ACP defines **stdio as its only transport today**, in v1 and in the v2 Preview. A
+remote transport is an **active RFD**, not a protocol feature: Streamable HTTP with long-lived SSE
+streams, plus a WebSocket upgrade on the same `/acp` endpoint, HTTP/2, cookie support and
+`Acp-Connection-Id` / `Acp-Session-Id` headers. Until that RFD is stabilized there is no
+"HTTP-only ACP agent" for this bridge to support.
 
 **Why not now:**
 
-1. **Nearly every ACP agent offers stdio.** ACP's reference client is Zed, which uses stdio, so stdio
-   support is the norm on the agent side; all thirteen agents listed in
-   [AGENT-CAPABILITIES.md](AGENT-CAPABILITIES.md) are stdio.
-2. **A session has ONE transport.** Adding HTTP is not "another pipe" — it is a different connection
-   lifecycle (who listens, who reconnects, whether a disconnect ends the session). It does not fit the
-   stdio model where "the process is the channel: it lives, the channel lives; it dies, we know at
-   once", and the whole error path would have to be rethought.
-3. **There is no real HTTP-only agent to verify against.** This repository does not claim a
-   capability it has not exercised (`AGENTS.md`, non-negotiable #1).
+1. **It is not specified yet.** The RFD is Active, the v2 Preview explicitly excludes remote
+   transports, and the shape can still change. Implementing it now would be implementing a draft.
+2. **No official agent support to verify against.** The RFD's reference implementation is planned
+   in Goose and still in progress; custom HTTP transports exist but are not interoperable. This
+   repository does not claim a capability it has not exercised (`AGENTS.md`, non-negotiable #1).
+3. **The lifecycle is not settled.** Who serves the endpoint, how `Acp-Connection-Id` and
+   `Acp-Session-Id` map to sessions, whether reconnect resumes a session, how SSE and WebSocket
+   profiles coexist, and how authentication/cookies compose all remain open.
 
-**Questions to answer first:**
+**Questions to answer when the RFD stabilizes:**
 
-1. Who serves the endpoint — the user (we only connect) or us?
-2. The session map behind `-s`/`-c` pairs "the id we showed" with "the id the agent answers to". Does
-   HTTP have the same notion?
-3. Does a reconnect continue a session, or start another? Does the HTTP transport define resume?
-4. When an agent offers both transports, how is one chosen — automatically, or by the user?
+1. Is the transport stable enough to implement, and which profiles (Streamable HTTP, WebSocket, or
+   both) must a client support?
+2. Who serves `/acp` — the user's agent, or this bridge? How are `Acp-Connection-Id` and
+   `Acp-Session-Id` allocated and validated?
+3. Does a reconnect continue a session, and what does resume/replay mean over HTTP?
+4. How do the session map's visible-id ↔ agent-id pairs map to the HTTP identity model?
+5. How does this interact with the custom transports already used in the wild?
 
-**Reference**: <https://agentclientprotocol.com/protocol/v1/overview> (the transport section).
+**References**:
+
+- [Streamable HTTP & WebSocket Transport RFD](https://agentclientprotocol.com/rfds/streamable-http-websocket-transport)
+- [v2 Transports](https://agentclientprotocol.com/protocol/v2/transports)
+- [ACP v2 Preview — remote transports are not included](https://agentclientprotocol.com/announcements/acp-v2-preview)
 
 ## Outside the list
 

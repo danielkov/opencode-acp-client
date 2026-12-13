@@ -374,7 +374,7 @@ switch, and a restart (PR #11, by [@poppyer9](https://github.com/poppyer9)).
 - the README names the **eleven agents** this repository has actually driven, each linked to its
   own home page
 - `docs/AGENT-CAPABILITIES.md` covers all eleven, each with the detail that cost time to learn
-- `docs/ROADMAP.md` records ACP's **HTTP transport** as deliberately not supported, with the reasons
+- `docs/ROADMAP.md` tracks ACP's **remote HTTP/WebSocket transport RFD** (not a second protocol transport) as deliberately not implemented, with the reasons
 
 ### Known limits
 
