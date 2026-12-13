@@ -11,6 +11,87 @@ import type { ElicitationRequest, SessionUpdate } from './types.js';
 
 export const ACP_V2 = 2;
 
+/**
+ * v2 replaced the v1 `{type:"diff", path, oldText, newText}` block with structured `changes`
+ * and an optional unified `patch`. The transcript translator still renders the v1 shape, so
+ * recover per-file old/new text from the patch. A diff without renderable patch text still keeps
+ * its path (the card names the file) but has no body.
+ */
+function parseUnifiedPatch(text: unknown): Map<string, { oldText: string; newText: string }> {
+  const result = new Map<string, { oldText: string; newText: string }>();
+  if (typeof text !== 'string' || text.length === 0) return result;
+  const lines = text.split(/\r?\n/);
+  let path: string | undefined;
+  let oldLines: string[] = [];
+  let newLines: string[] = [];
+  const flush = (): void => {
+    if (path) result.set(path, { oldText: oldLines.join('\n'), newText: newLines.join('\n') });
+    oldLines = [];
+    newLines = [];
+  };
+  for (const line of lines) {
+    if (line.startsWith('+++ ')) {
+      flush();
+      const raw = line.slice(4).trim();
+      path = raw.replace(/^[ab]\//, '');
+      continue;
+    }
+    if (!path) continue;
+    if (line.startsWith('@@') || line.startsWith('---') || line.startsWith('\\')) continue;
+    if (line.startsWith('diff --git')) continue;
+    if (line.startsWith('+')) newLines.push(line.slice(1));
+    else if (line.startsWith('-')) oldLines.push(line.slice(1));
+    else if (line.startsWith(' ')) {
+      oldLines.push(line.slice(1));
+      newLines.push(line.slice(1));
+    }
+  }
+  flush();
+  return result;
+}
+
+function v2DiffToV1(block: Record<string, unknown>): Array<Record<string, unknown>> {
+  const changes = Array.isArray(block['changes']) ? block['changes'] : [];
+  const patch = block['patch'];
+  const patchText =
+    patch && typeof patch === 'object' && typeof (patch as { text?: unknown }).text === 'string'
+      ? (patch as { text: string }).text
+      : undefined;
+  const fromPatch = parseUnifiedPatch(patchText);
+  const out: Array<Record<string, unknown>> = [];
+  for (const raw of changes) {
+    if (!raw || typeof raw !== 'object') continue;
+    const change = raw as Record<string, unknown>;
+    if (typeof change['path'] !== 'string') continue;
+    const path = change['path'];
+    const parsed = fromPatch.get(path) ?? [...fromPatch.entries()].find(([key]) => path.endsWith(`/${key}`))?.[1];
+    const operation = change['operation'];
+    out.push({
+      type: 'diff',
+      path,
+      oldText: operation === 'add' ? null : parsed?.oldText ?? '',
+      newText: operation === 'delete' ? '' : parsed?.newText ?? '',
+    });
+  }
+  return out;
+}
+
+function v2ContentToV1(content: unknown): unknown {
+  if (!Array.isArray(content)) return content;
+  const out: unknown[] = [];
+  for (const item of content) {
+    if (!item || typeof item !== 'object') {
+      out.push(item);
+      continue;
+    }
+    const block = item as Record<string, unknown>;
+    if (block['type'] === 'diff') out.push(...v2DiffToV1(block));
+    else out.push(item);
+  }
+  return out;
+}
+
+
 export interface V2InitializeResponse {
   protocolVersion?: number;
   info?: { name?: string; title?: string; version?: string };
@@ -42,9 +123,13 @@ export function v2UpdateToV1(update: Record<string, unknown>): SessionUpdate | u
     case 'user_message_chunk':
       return update as SessionUpdate;
     case 'tool_call_update': {
-      // v2 uses the same toolCallId/status/content fields; `paused` has no v1 equivalent, and the
-      // translator's status map already treats unknown statuses conservatively.
-      return { ...update, sessionUpdate: 'tool_call_update' } as SessionUpdate;
+      // v2 uses the same toolCallId/status fields, but its diff content is structured differently.
+      // Convert both the creation update and later updates before the v1 translator sees them.
+      return {
+        ...update,
+        sessionUpdate: 'tool_call_update',
+        ...(update['content'] !== undefined ? { content: v2ContentToV1(update['content']) } : {}),
+      } as SessionUpdate;
     }
     case 'tool_call_content_chunk': {
       if (typeof update['toolCallId'] !== 'string' || update['content'] === undefined) return undefined;

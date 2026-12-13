@@ -887,7 +887,11 @@ export class AcpClient extends EventEmitter<AcpEvents> {
    * So describe only what is guaranteed: same session id, empty transcript, and the
    * conversation's continuity left to the agent. Never promise that context survived.
    */
-  async resumeSession(sessionId: string, cwd: string): Promise<SessionNewResponse> {
+  async resumeSession(
+    sessionId: string,
+    cwd: string,
+    options: { replay?: boolean } = {},
+  ): Promise<SessionNewResponse> {
     // ACP: a client MUST NOT call `session/resume` without
     // `sessionCapabilities.resume`. Refusing here (as `listSessions` does) keeps
     // the gate in one place, so no future caller can quietly violate it.
@@ -897,7 +901,14 @@ export class AcpClient extends EventEmitter<AcpEvents> {
     this.knownSessionIds.add(sessionId);
     const result = await this.request<SessionNewResponse>(
       'session/resume',
-      this.v2 ? { sessionId, cwd, mcpServers: [] } : { sessionId, cwd },
+      this.v2
+        ? {
+            sessionId,
+            cwd,
+            mcpServers: [],
+            ...(options.replay ? { replayFrom: { type: 'start' } } : {}),
+          }
+        : { sessionId, cwd },
     );
     const state = this.catalog(sessionId);
     const prevOptions = state.configOptions;

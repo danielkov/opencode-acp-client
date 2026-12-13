@@ -119,6 +119,23 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     // Let the bridge attach its translator after session/new/config reconciliation, like a real
     // agent that starts streaming after the prompt response.
     setTimeout(() => {
+      if (process.env.FAKE_V2_DIFF === '1') {
+        update(id, {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'diff_1',
+          title: 'patch one file',
+          kind: 'edit',
+          status: 'completed',
+          content: [{
+            type: 'diff',
+            changes: [{ path: '/tmp/v2-diff.ts', operation: 'modify' }],
+            patch: {
+              format: 'git_patch',
+              text: '--- a/tmp/v2-diff.ts\n+++ b/tmp/v2-diff.ts\n@@ -1 +1 @@\n-old line\n+new line\n',
+            },
+          }],
+        });
+      }
       if (process.env.FAKE_V2_UPSERT === '1') {
         update(id, {
           sessionUpdate: 'agent_message',

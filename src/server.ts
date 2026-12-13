@@ -7613,13 +7613,46 @@ export class BridgeServer {
       return { agent, sessionId: wanted };
     }
     if (agent.capabilities.resumeSessions) {
-      // ACP's `session/resume` = "reconnect to an existing session WITHOUT
-      // replaying history". The agent keeps its context, so the conversation
-      // genuinely continues; there is simply no transcript to draw on the
-      // client's first frame. Saying "not resumed" about this was the single
-      // most misleading line in the bridge.
+      // ACP's `session/resume` without `replayFrom` = "reconnect WITHOUT replaying history".
+      // v2 adds an inclusive replay cursor, so a v2 restore can ask for the retained transcript
+      // and collect it exactly like the v1 `session/load` branch above. An agent that rejects
+      // the cursor still gets the old no-replay resume.
+      const replay: SessionUpdate[] = [];
+      let collecting = false;
+      let usedReplay = false;
+      const resumeTranslator = this.translators.get(record.session.id);
+      const onResumeUpdate = (sessionId: string, update: SessionUpdate): void => {
+        if (!collecting || sessionId !== record.acpSessionId) return;
+        if (update['sessionUpdate'] === 'config_option_update') {
+          const options = update['configOptions'] as SessionConfigOption[] | undefined;
+          agent.applyConfigOptions(sessionId, options);
+          this.applyLoadedModel(record, options ? modelFromConfigOptions(options) : undefined);
+          return;
+        }
+        replay.push(update);
+      };
+      if (agent.capabilities.v2) {
+        collecting = true;
+        resumeTranslator?.mute();
+        agent.on('update', onResumeUpdate);
+      }
       try {
-        await agent.resumeSession(wanted, directory);
+        if (agent.capabilities.v2) {
+          try {
+            await agent.resumeSession(wanted, directory, { replay: true });
+            usedReplay = true;
+          } catch (first) {
+            // Not every v2 agent accepts `replayFrom: start`. Keep the session rather than
+            // failing the restore; the user gets the old explicit "resumed without history" path.
+            this.log(
+              `[bridge] session/resume('${wanted}') rejected replay; retrying without history: ` +
+                `${first instanceof Error ? first.message : String(first)}`,
+            );
+            await agent.resumeSession(wanted, directory);
+          }
+        } else {
+          await agent.resumeSession(wanted, directory);
+        }
         // ★ The resume RESPONSE carries the session's own config options (the
         // same shape `session/new` returns), so this is where the session's real
         // model comes from. Without it the record kept the catalog default —
@@ -7641,10 +7674,20 @@ export class BridgeServer {
         // `dsh --profile acp`: the resume response carries 2 config options (49 models) while
         // `/api/model` had answered with the placeholder one moment earlier.
         this.emitModelUpdated(record);
-        this.log(
-          `[bridge] resumed '${wanted}' without replay (session/resume carries no history); whether the ` +
-            `model still has the earlier conversation is up to the agent — measured both ways on the same profile`,
-        );
+        if (usedReplay && replay.length > 0) {
+          const entries = historyFromReplay(replay, { directory });
+          record.history = entries.map((entry) =>
+            toSessionMessage(entry, record, record.backendName ?? PLACEHOLDER_BACKEND, this.defaultModel()),
+          );
+          this.log(
+            `[bridge] resumed '${wanted}' with replay: ${replay.length} updates → ${record.history.length} messages`,
+          );
+        } else {
+          this.log(
+            `[bridge] resumed '${wanted}' without replay (session/resume carries no history); whether the ` +
+              `model still has the earlier conversation is up to the agent — measured both ways on the same profile`,
+          );
+        }
         this.rememberPairing(record.session.id, wanted, directory, record.agent ?? this.agentBinding(), record.model);
         await this.reconcileSessionMode(record, agent, wanted);
         await this.reconcileSessionVariant(record, agent, wanted);
@@ -7658,12 +7701,14 @@ export class BridgeServer {
         else record.session.title = stripTitleMarkers(record.session.title);
         // ★ Name the agent. "this agent" made a reader guess which one — and the answer is
         // the command they typed after `--`, which is the only thing they can act on.
-        this.appendNotice(
-          record,
-          `Resumed without showing history: this agent "${agentBindingLabel(
-            record.agent ?? this.agentBinding(),
-          )}" has no session/load capability`,
-        );
+        if (!usedReplay || replay.length === 0) {
+          this.appendNotice(
+            record,
+            `Resumed without showing history: this agent "${agentBindingLabel(
+              record.agent ?? this.agentBinding(),
+            )}" has no session/load capability`,
+          );
+        }
       } catch (err) {
         const text = loadFailureText(err);
         this.log(
@@ -7673,6 +7718,12 @@ export class BridgeServer {
         );
         abandonRestore(restoreFailureNotice(text, wanted));
         return { agent, sessionId: record.session.id };
+      } finally {
+        if (collecting) {
+          collecting = false;
+          agent.off('update', onResumeUpdate);
+          resumeTranslator?.unmute();
+        }
       }
       void this.applyBackendTitle(record, agent);
       return { agent, sessionId: record.acpSessionId ?? wanted };

@@ -18,6 +18,11 @@
  *      not the first entry of its catalog (a bug this repo shipped once).
  *
  *   node scripts/e2e-real-conversation.mjs -- <agent command>
+ *   ACP_V2=1 node scripts/e2e-real-conversation.mjs -- <agent command>
+ *
+ * `ACP_V2=1` starts the bridge with the opt-in ACP v2 Preview path. The same three-turn
+ * assertions apply, so this is the real model acceptance for the v2 transport rather than
+ * only the AcpClient probe.
  *
  * **Spends tokens.** Three short turns against whatever model the agent is configured with.
  * That is why it is not in `pnpm verify` and why the agent is a mandatory argument: this repo
@@ -63,7 +68,10 @@ const env = {
 };
 
 console.log(`▸ agent: ${[agentCommand, ...agentArgs].join(' ')}`);
+const v2 = process.env.ACP_V2 === '1';
+if (v2) console.log('  · ACP v2 Preview (--acp-v2)');
 const bridge = spawn(process.execPath, [ENTRY, 'serve',
+        ...(v2 ? ['--acp-v2'] : []),
         '--port', '5791', work, '--', agentCommand, ...agentArgs], {
   env,
   cwd: ROOT,

@@ -232,6 +232,7 @@ its TUI is not measured (no tmux). Sixteen releases are recorded one row each in
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — the process model and one turn end to end
 - [docs/PROTOCOL.md](docs/PROTOCOL.md) — the opencode v2 surface we implement
 - [docs/ACP-MATRIX.md](docs/ACP-MATRIX.md) — the ACP method matrix, event variants, deliberate deviations
+- [docs/ACP-V2.md](docs/ACP-V2.md) — the opt-in ACP v2 Preview path, supported subset and current gaps
 - [docs/ACP-COMPAT.md](docs/ACP-COMPAT.md) — the runtime capability degradation rules
 - [docs/COMPAT-OPENCODE.md](docs/COMPAT-OPENCODE.md) — version policy and the per-release record
 - [docs/SESSION-LIFECYCLE.md](docs/SESSION-LIFECYCLE.md) — sessions, the map, the resume paths

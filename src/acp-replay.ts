@@ -192,7 +192,20 @@ export function historyFromReplay(
     return undefined;
   };
 
-  for (const update of updates) {
+  for (const rawUpdate of updates) {
+    // v2 has no separate `tool_call` creation frame: the first `tool_call_update` for an id
+    // IS the creation. The live translator already accepts that shape; the history collector
+    // needs the same rule or a replayed tool call disappears (measured: v2 plan replay kept the
+    // plan but lost the checklist tool). A status-only update still waits for its creation.
+    const update =
+      rawUpdate.sessionUpdate === 'tool_call_update' &&
+      !findTool(String(rawUpdate['toolCallId'] ?? '')) &&
+      (rawUpdate['title'] !== undefined ||
+        rawUpdate['kind'] !== undefined ||
+        rawUpdate['rawInput'] !== undefined ||
+        rawUpdate['content'] !== undefined)
+        ? ({ ...rawUpdate, sessionUpdate: 'tool_call' } as SessionUpdate)
+        : rawUpdate;
     const now = Date.now();
     switch (update.sessionUpdate) {
       case 'user_message_chunk': {

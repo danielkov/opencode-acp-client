@@ -109,42 +109,33 @@ later desktop launch dies with the port error. After any desktop experiment:
 
 ---
 
-## 2. Implement ACP v2
+## 2. ACP v2 — opt-in Preview implementation
 
-**Where it stands:** only **ACP v1 (stable, schema v1.25.0)** is implemented.
-`docs/ACP-MATRIX.md` records, method by method, which v1 methods we advertise and implement.
+**Where it stands:** v2 (Preview) is implemented behind `--acp-v2` on the experimental `feat/acp-v2`
+branch. It is deliberately **not merged into main** and remains opt-in; the default connection is
+still v1. `docs/ACP-V2.md` is the detailed status page; `docs/ACP-MATRIX.md` records the translated
+subset.
 
-**v2 has been published:**
+**Implemented:** version negotiation; `session/new`, `list`, `resume`, `delete`; prompt
+acknowledgement plus idle `state_update` completion; `session/cancel`; v2 permissions and form
+elicitation; v2 `session/set_config_option`; v2 message chunks/upserts, tool calls, plans, session
+info/config/usage updates — normalised into the existing v1 translator.
 
-- Docs: <https://agentclientprotocol.com/protocol/v2/overview.md> (append `.md` for plain text)
-- **There is a dedicated migration guide**: <https://agentclientprotocol.com/protocol/v2/migration.md>
-- Its schema release is named differently from v1: the URL `schema-v2.0.0` **is a 404**, so before
-  starting, find where the v2 schema actually lives via `meta.json` or `llms.txt`.
+**Still open before this could be considered complete:**
 
-★ **Known changes** (read from the v2 overview; the migration page is the authority when work
-begins):
+- `subagent_update`/background sessions, agent-owned terminals and
+  `tool_call/cancel`/`terminal/cancel`;
+- `session/set_title`, auth and notice/compaction/session-message updates;
+- full real-TUI parity: the passing v2 subset is `history`, `plan`, `todo`, `permission`,
+  `form`, `cancel`, `restore-tab`, `restore-turn`, `rich-tools` and `variant`; `subagent`, `cd`,
+  `multi-tab-resume`, `patrol` and the standalone/service-restart modes are still open;
+- automated real-agent conversation/resume (the scripts spend tokens, so they stay outside the
+  default gate); both `claude-agent-acp` and `codex-acp` now pass a 3-turn conversation and a
+  cross-process resume with replayed marker.
 
-- `initialize` is followed by an **authentication flow** (`auth/login`), either an Agent method or
-  the terminal route of "start it and reconnect";
-- session setup is `session/new` **or `session/resume`** (in v1 `resume` is capability-gated; v2
-  puts it on the main path);
-- **Session Delete**, **Slash Commands** and **Errors** are new or have their own pages.
-
-**Questions to answer before starting:**
-
-1. **We advertise v1 — does v2 require supporting both?** Does the spec define version
-   negotiation?
-2. Does v2 **remove** anything we depend on? (What do v1's 14 `session/update` variants become in
-   v2?)
-3. **opencode v2's surface (`/api/*`) does not change** — it is only the UI adapter layer and is
-   independent of the ACP version. So the boundary is clear: **only `src/acp/**` and the
-   translation layer move**, but the translation layer is "the single most central file".
-4. `docs/ACP-MATRIX.md` for v1 was built by **measuring every row**; v2 needs the same measurement
-   redone, not its conclusions copied.
-
-**Risk**: the translation layer is a single point — changing it touches every rendering path.
-Per AGENTS.md rule 6, **check the spec first, then write code**; per rule 8, **every change is
-accepted on the real TUI, against the screen**.
+**Risk:** v2 is a Preview and its schema/API can change. The translation layer is the single point
+where every rendering path meets, so every v2 change is checked against the schema and accepted on
+the real TUI rather than by a JSON assertion alone.
 
 ---
 

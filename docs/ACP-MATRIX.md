@@ -16,7 +16,7 @@ method name below is from there, spelled exactly. The opencode v2 side is
 |---|---|---|
 | **v1 stable (1.25.0)** | the target | `initialize` sends `protocolVersion: 1`; 13 client→agent methods, 11 agent→client callbacks + `$/cancel_request`, 14 `session/update` variants (10 translated). Every ✅ in this file is judged against this schema |
 | **unstable** (`schema.unstable.json`) | selectively consumed | `PromptResponse.usage` is read (opencode v2's only usage report — see §4). The unstable **methods** `session/fork`, `providers/*`, `nes/*`, `session/set_model` are **not called**: `set_model` was removed, and `fork` is not used even when an agent advertises it |
-| **v2 (draft)** | not implemented | v2 removes `session/load`, changes the update vocabulary (`state_update`, upserts) and drops `fs/*` / `terminal/*`. This client speaks v1 only; an agent that offers only v2 is unsupported. Zed's `v2.rs` is the reference we would follow if we add it |
+| **v2 Preview** | opt-in (`--acp-v2`) | A second connection path (`src/acp/v2.ts`, `src/acp/client.ts`) negotiates v2, consumes `state_update` as the turn signal, and normalises the v2 chunks/upserts/tool/plan/config updates into this matrix's v1 translator. Supported: session new/list/resume/delete, prompt/cancel, permissions, form elicitation, config options, and the translated update subset. Not yet surfaced: subagents/background, terminals and their cancels, notices/compaction, `session/set_title`/auth. Default is still v1; full detail and gaps: [ACP-V2.md](ACP-V2.md) |
 
 Usage is not capability-gated in any version: `usage_update` is an update an agent may send at
 any time, and `PromptResponse.usage` is optional.

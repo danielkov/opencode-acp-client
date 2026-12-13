@@ -33,7 +33,8 @@ OPENCODE_ACP_CLIENT_ACP_V2=1 oc-acp-client -- <agent>
 
 **不翻译**（每种变体只记一次日志）：
 
-- `agent_message` / `agent_thought` upsert（流式 chunk 才是这里的权威）；
+- `agent_message` / `agent_thought` upsert 已支持（只把新增 text 后缀作为 v1 chunk 发出；
+  重复或冲突的快照忽略）。流式 chunk 仍是常规路径；
 - `state_update` 只用于结束 turn，不进入 v1 翻译器；
 - `notice`、`compaction_update`、`compaction_summary_chunk`、`subagent_update`、
   `session_message`、`session_message_chunk`、`terminal_update`、`terminal_output_chunk`、
@@ -44,20 +45,40 @@ background work、subagent、v2 terminal 所有权、`tool_call/cancel` / `termi
 
 ## 验证
 
-单测：`tests/acp-v2.test.ts`、`tests/acp-v2-server.test.ts` 和最小
-`tests/fake-acp-v2-agent.mjs`。
+单测/桥级：`tests/acp-v2.test.ts`、`tests/acp-v2-server.test.ts`、`tests/acp-v2-schema.test.ts`
+和 `tests/fake-acp-v2-agent.mjs`。
 
-实现期间手动验证过：
+`scripts/e2e-acp-v2-tui.sh` 通过一个 test-only v2 proxy 包住 v1 fixture，让同样的真实 TUI
+断言跑在 v2 上。已通过的模式：
 
-- `claude-agent-acp`：v2 initialize、session/new、text prompt、tool prompt、session/set_config_option；
-- `codex-acp`（设置 `CODEX_PATH`）：v2 initialize、session/new、text prompt。
+- `history`、`plan`、`todo`、`permission`、`form`、`cancel`、`restore-tab`、`restore-turn`、
+  `rich-tools`、`variant`。
 
-`pnpm build` 后可复现真实 adapter 探测：
+真实 adapter（消耗 token）：
+
+- `claude-agent-acp`：v2 initialize、session/new、3 轮真实对话、tool prompt、
+  set_config_option，以及跨进程 resume + 回放 marker；
+- `codex-acp`（设置 `CODEX_PATH`）：v2 initialize、session/new、3 轮真实对话，以及跨进程
+  resume + 回放 marker。
 
 ```bash
+# 不带 prompt，不花 token
 node scripts/e2e-acp-v2.mjs -- claude-agent-acp
 CODEX_PATH="$(command -v codex)" node scripts/e2e-acp-v2.mjs -- <codex-acp command>
-# 加 PROMPT=1 才会发送一条很小的 prompt
+
+# 真实 3 轮对话
+ACP_V2=1 node scripts/e2e-real-conversation.mjs -- <agent command>
+
+# 真实 resume + 回放 marker
+node scripts/e2e-acp-v2-resume.mjs -- <agent command>
+
+# v2 TUI 对等子集
+OPENCODE_BIN="$(command -v opencode)" bash scripts/e2e-acp-v2-tui.sh
+# MODES="plan todo restore-tab" ... 只跑部分
 ```
 
-v1 套件仍是默认门控。v2 是 Preview，schema/API 仍可能变化。
+真实屏幕上仍未覆盖：`subagent`（v2 subagent update 尚未映射）、`cd`（v2 `/cd` 仍因没有
+`session/load` 被拒）、`multi-tab-resume`（持久化 map 仍写 v1 fixture）、`patrol`，以及
+standalone/service-restart。v1 默认门控仍全绿；这些是 v2 对等缺口，不是 v1 回归。
+
+v1 仍是默认门控。v2 是 Preview，schema/API 仍可能变化；该分支不合并 `main`，也不从中发版。

@@ -122,6 +122,31 @@ describe('ACP v2 dual stack', () => {
     }
   });
 
+  it('converts v2 structured diff content to the v1 diff the translator renders', async () => {
+    const updates: Array<{ sessionUpdate?: string; content?: Array<{ type?: string; path?: string; newText?: string }> }> = [];
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [FAKE_V2],
+      protocolVersion: 2,
+      env: { FAKE_V2_DIFF: '1' },
+      promptTimeoutMs: 5000,
+      onLog: () => undefined,
+    });
+    try {
+      await client.initialize();
+      client.on('update', (_session, update) => updates.push(update as never));
+      const session = await client.newSession(process.cwd());
+      await client.prompt(session.sessionId, [{ type: 'text', text: 'hi' }]);
+      const diff = updates
+        .flatMap((u) => u.content ?? [])
+        .find((part) => part.type === 'diff');
+      expect(diff?.path).toBe('/tmp/v2-diff.ts');
+      expect(diff?.newText).toContain('new line');
+    } finally {
+      await client.dispose();
+    }
+  });
+
   it('turns an upsert-only v2 agent message into a v1 chunk', async () => {
     const updates: Array<{ sessionUpdate?: string; content?: { text?: string } }> = [];
     const client = new AcpClient({

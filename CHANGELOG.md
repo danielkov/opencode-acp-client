@@ -14,8 +14,12 @@ know what changed.
 - **ACP v2 (Preview) is opt-in alongside v1.** `--acp-v2` (or `OPENCODE_ACP_CLIENT_ACP_V2=1`)
   negotiates v2; v1 remains the default and is unchanged. v2 supports session new/list/resume/delete,
   prompt acknowledgement + idle `state_update`, permissions, form elicitation, config options and
-  the core transcript/tool/plan updates; unsupported v2 variants are logged rather than silently
-  dropped. See [docs/ACP-V2.md](docs/ACP-V2.md).
+  the core transcript/tool/plan updates; v2 message upserts and structured diffs are adapted to the
+  v1 renderer, and `session/resume` now requests and collects replay so a restored v2 session keeps
+  its transcript. Unsupported v2 variants are logged rather than silently dropped. Real
+  `claude-agent-acp` / `codex-acp` 3-turn conversations and cross-process resume/replay pass; the v2
+  TUI subset covers plan/todo, permission/form, cancel, restore and rich tools. See
+  [docs/ACP-V2.md](docs/ACP-V2.md).
 - **The new Rust CLI's feature-flag probe gets the spec shape.** `GET /api/experimental/flag`
   answers `{location,data:{full_codemode:false,mcp_apps:false}}` instead of the unknown-route
   `[]`; the new CLI no longer logs an unhandled route, and Code Mode/MCP Apps are not advertised

@@ -69,6 +69,14 @@ set -uo pipefail
 
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# ACP_V2=1 runs the same TUI modes against the v2 proxy around the v1 fixture. The explicit
+# profile is what makes the acceptance test compare v1 and v2 on the same screen assertions.
+if [ "${ACP_V2:-}" = "1" ]; then
+  export OPENCODE_ACP_CLIENT_ACP_V2=1
+  FAKE_AGENT="${FAKE_AGENT:-node $REPO/tests/fake-acp-v2-proxy.mjs}"
+else
+  FAKE_AGENT="${FAKE_AGENT:-node $REPO/tests/fake-acp-agent.mjs}"
+fi
 # ★ Resolve the client from PATH when the home-relative default is absent.
 #
 # `$HOME/.opencode/bin/opencode` is where the official installer puts it, but this script's
@@ -566,7 +574,7 @@ if [ "${ENTRY:-0}" = "1" ]; then
       "cd $WORK && zsh -lic 'cd $WORK && OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_LOG=$LOG node $REPO/dist/index.js --standalone $WORK -- ${AGENT}'"
   else
     tmux new-session -d -s "$CLIENT" -x 110 -y 34 \
-      "cd $WORK && env $FAKE_ENV OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_LOG=$LOG node $REPO/dist/index.js --standalone $WORK -- node $REPO/tests/fake-acp-agent.mjs"
+      "cd $WORK && env $FAKE_ENV OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_LOG=$LOG node $REPO/dist/index.js --standalone $WORK -- $FAKE_AGENT"
   fi
   # 120s, not 60: measured on opencode v2.0.32 the TUI performs one more round of
   # server reads before its composer appears (/api/provider, /api/reference,
@@ -613,7 +621,7 @@ if [ "$MODE" = "service-restart" ]; then
   mkdir -p "$SVC_STATE"
   echo "▸ service-attached TUI in tmux:$CLIENT, state $SVC_STATE"
   tmux new-session -d -s "$CLIENT" -x 120 -y 36 \
-    "cd $WORK && env $FAKE_ENV OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_STATE=$SVC_STATE OPENCODE_ACP_CLIENT_SESSION_MAP=$SVC_MAP OPENCODE_ACP_CLIENT_LOG=$SVC_LOG OPENCODE_DISABLE_AUTOUPDATE=1 node $REPO/dist/index.js -- node $REPO/tests/fake-acp-agent.mjs"
+    "cd $WORK && env $FAKE_ENV OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_STATE=$SVC_STATE OPENCODE_ACP_CLIENT_SESSION_MAP=$SVC_MAP OPENCODE_ACP_CLIENT_LOG=$SVC_LOG OPENCODE_DISABLE_AUTOUPDATE=1 node $REPO/dist/index.js -- $FAKE_AGENT"
   wait_for_pane 'Ask anything|Fake-Acp' 'the composer (service-attached)' 240 || fail "the service-attached TUI never became ready"
   # ★ The bridge lives in the SERVICE, so its log is the newest file under the state dir's log/,
   # not the launcher's `OPENCODE_ACP_CLIENT_LOG` (that one belongs to the launcher process).
@@ -708,7 +716,7 @@ if [ "$MODE" = "standalone" ]; then
   mkdir -p "$ST_STATE"
   echo "▸ standalone TUI in tmux:$CLIENT, state $ST_STATE"
   tmux new-session -d -s "$CLIENT" -x 120 -y 36 \
-    "cd $WORK && env $FAKE_ENV OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_STATE=$ST_STATE OPENCODE_ACP_CLIENT_SESSION_MAP=$ST_MAP OPENCODE_ACP_CLIENT_LOG=$ST_LOG OPENCODE_DISABLE_AUTOUPDATE=1 node $REPO/dist/index.js --standalone $WORK -- node $REPO/tests/fake-acp-agent.mjs"
+    "cd $WORK && env $FAKE_ENV OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_STATE=$ST_STATE OPENCODE_ACP_CLIENT_SESSION_MAP=$ST_MAP OPENCODE_ACP_CLIENT_LOG=$ST_LOG OPENCODE_DISABLE_AUTOUPDATE=1 node $REPO/dist/index.js --standalone $WORK -- $FAKE_AGENT"
   wait_for_pane 'Ask anything|Fake-Acp' 'the composer (standalone)' 240 || fail "the standalone TUI never became ready"
   LOG="$ST_LOG"
   send_prompt "standalone turn"
@@ -800,7 +808,7 @@ if [ -n "${AGENT:-}" ]; then
     "cd $REPO && zsh -lic 'cd $REPO && OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- ${AGENT}'"
 else
   tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
-    "cd $REPO && $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- node $REPO/tests/fake-acp-agent.mjs"
+    "cd $REPO && $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- $FAKE_AGENT"
 fi
 
 for _ in $(seq 1 40); do
@@ -1041,7 +1049,7 @@ if [ "$MODE" = "rich-tools" ]; then
   for _ in $(seq 1 30); do curl -s -m 1 -o /dev/null "$URL/api/info" || break; sleep 0.2; done
 
   tmux new-session -d -s "$BRIDGE" -x 140 -y 50 \
-    "cd $REPO && env FAKE_ACP_MODELS=1 FAKE_ACP_CAPS_LOAD_SESSION=1 FAKE_ACP_REPLAY_RICH_TOOLS=1 OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG=$LOG node dist/index.js serve --port $PORT $WORK -- node $REPO/tests/fake-acp-agent.mjs"
+    "cd $REPO && env FAKE_ACP_MODELS=1 FAKE_ACP_CAPS_LOAD_SESSION=1 FAKE_ACP_REPLAY_RICH_TOOLS=1 OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG=$LOG node dist/index.js serve --port $PORT $WORK -- $FAKE_AGENT"
   for _ in $(seq 1 40); do sleep 0.5; bridge_ready && break; done
   bridge_ready || { fail "the restarted bridge never came up (or the port is held by another server)"; exit 1; }
 
@@ -1160,7 +1168,7 @@ if [ "$MODE" = "plan" ]; then
   for _ in $(seq 1 30); do curl -s -m 1 -o /dev/null "$URL/api/info" || break; sleep 0.2; done
 
   tmux new-session -d -s "$BRIDGE" -x 160 -y 42 \
-    "cd $REPO && env FAKE_ACP_MODELS=1 FAKE_ACP_CAPS_LOAD_SESSION=1 FAKE_ACP_REPLAY_PLAN=1 OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG=$LOG node dist/index.js serve --port $PORT $WORK -- node $REPO/tests/fake-acp-agent.mjs"
+    "cd $REPO && env FAKE_ACP_MODELS=1 FAKE_ACP_CAPS_LOAD_SESSION=1 FAKE_ACP_REPLAY_PLAN=1 OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG=$LOG node dist/index.js serve --port $PORT $WORK -- $FAKE_AGENT"
   for _ in $(seq 1 40); do sleep 0.5; bridge_ready && break; done
   bridge_ready || { fail "the restarted bridge never came up (or the port is held by another server)"; exit 1; }
 
@@ -2148,7 +2156,7 @@ if [ "$MODE" = "cd" ]; then
   tmux kill-session -t "$BRIDGE" 2>/dev/null || true
   sleep 1
   tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
-    "cd $REPO && env $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- node $REPO/tests/fake-acp-agent.mjs"
+    "cd $REPO && env $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- $FAKE_AGENT"
   for _ in $(seq 1 40); do sleep 0.5; bridge_ready && break; done
   bridge_ready || { fail "the restarted bridge never came up (or the port is held by another server)"; exit 1; }
   ok "the bridge restarted"
@@ -2225,7 +2233,7 @@ if [ "$MODE" = "restore-turn" ]; then
   tmux kill-session -t "$BRIDGE" 2>/dev/null || true
   sleep 1
   tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
-    "cd $REPO && env $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- node $REPO/tests/fake-acp-agent.mjs"
+    "cd $REPO && env $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- $FAKE_AGENT"
   for _ in $(seq 1 40); do sleep 0.5; bridge_ready && break; done
   bridge_ready || { fail "the restarted bridge never came up (or the port is held by another server)"; exit 1; }
   ok "the bridge restarted"
@@ -2308,7 +2316,7 @@ if [ "$MODE" = "restore-tab" ]; then
       "cd $REPO && zsh -lic 'cd $REPO && OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG=$LOG node dist/index.js serve --port $PORT $WORK -- ${AGENT}'"
   else
     tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
-      "cd $REPO && env $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- node $REPO/tests/fake-acp-agent.mjs"
+      "cd $REPO && env $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- $FAKE_AGENT"
   fi
   for _ in $(seq 1 40); do sleep 0.5; bridge_ready && break; done
   bridge_ready || { fail "the restarted bridge never came up (or the port is held by another server)"; exit 1; }
@@ -2426,7 +2434,7 @@ EOF
 
   tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
     "cd $REPO && env $FAKE_ENV OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json node dist/index.js serve --port $PORT $WORK \
-     --bridge-log $LOG -- node $REPO/tests/fake-acp-agent.mjs"
+     --bridge-log $LOG -- $FAKE_AGENT"
   for _ in $(seq 1 40); do sleep 0.5; bridge_ready && break; done
   bridge_ready || { fail "the bridge never came up for multi-tab-resume (or the port is held by another server)"; exit 1; }
   ok "bridge ready for multi-tab-resume"
@@ -2504,7 +2512,7 @@ if [ "$MODE" = "mode" ]; then
   sleep 1
 
   tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
-    "cd $REPO && env $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- node $REPO/tests/fake-acp-agent.mjs"
+    "cd $REPO && env $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- $FAKE_AGENT"
   for _ in $(seq 1 40); do sleep 0.5; bridge_ready && break; done
   bridge_ready || { fail "the restarted bridge never came up (or the port is held by another server)"; exit 1; }
   ok "restarted the bridge"
@@ -3027,7 +3035,7 @@ if [ "$MODE" = "variant" ]; then
 
   tmux new-session -d -s "$BRIDGE" -x 120 -y 36 \
     "cd $REPO && env $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG=$LOG node dist/index.js serve --port $PORT $WORK \
-     -- node $REPO/tests/fake-acp-agent.mjs"
+     -- $FAKE_AGENT"
   for _ in $(seq 1 40); do sleep 0.5; bridge_ready && break; done
   bridge_ready || { fail "the restarted bridge never came up (or the port is held by another server)"; exit 1; }
   ok "restarted the bridge"

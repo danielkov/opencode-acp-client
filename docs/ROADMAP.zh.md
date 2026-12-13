@@ -31,35 +31,30 @@ agent 选择器、plan 面板、终端面板、审批对话框）。怎么跑一
 （DESKTOP.zh.md 的「桥为 desktop 回答了哪些」）。
 
 
-## 2. 实现 ACP v2
+## 2. ACP v2 —— opt-in Preview 实现
 
-**现在是什么状态**：只实现 **ACP v1（stable，schema v1.25.0）**。
-`docs/ACP-MATRIX.md` 逐条登记了我们宣告/实现了哪些 v1 方法。
+**现在是什么状态**：v2（Preview）在实验分支 `feat/acp-v2` 上通过 `--acp-v2` 实现，**刻意不合并
+main**，并保持 opt-in；默认连接仍是 v1。详细状态见 `docs/ACP-V2.zh.md`，翻译子集见
+`docs/ACP-MATRIX.zh.md`。
 
-**v2 已经发布**：
+**已实现**：版本协商；`session/new`、`list`、`resume`、`delete`；prompt 确认 + idle
+`state_update` 完成；`session/cancel`；v2 权限与 form elicitation；v2
+`session/set_config_option`；v2 message chunk/upsert、tool call、plan、session info/config/usage
+update —— 全部归一化进现有 v1 翻译器。
 
-- 文档：<https://agentclientprotocol.com/protocol/v2/overview.md>（页面加 `.md` 取纯文本）
-- **有一页专门的迁移指南**：<https://agentclientprotocol.com/protocol/v2/migration.md>
-- schema release 的命名与 v1 不同：`schema-v2.0.0` 这个 URL **是 404**，
-  动手时先按 `meta.json` 或 `llms.txt` 找到 v2 schema 的**真实**发布位置。
+**要算完整前仍未完成：**
 
-★ **已知的变化**（从 v2 overview 读到的，动手前以 migration 页为准）：
+- `subagent_update`/background 会话、agent-owned terminal 以及
+  `tool_call/cancel`/`terminal/cancel`；
+- `session/set_title`、auth、notice/compaction/session-message update；
+- 完整真实 TUI 对等：v2 当前通过 `history`、`plan`、`todo`、`permission`、`form`、`cancel`、
+  `restore-tab`、`restore-turn`、`rich-tools`、`variant`；`subagent`、`cd`、
+  `multi-tab-resume`、`patrol` 和 standalone/service-restart 仍未覆盖；
+- 真实 agent conversation/resume 尚未自动化（脚本消耗 token，不进默认门控）；两个参考 adapter
+  现在都能通过 3 轮真实对话和带回放 marker 的跨进程 resume。
 
-- `initialize` 之后多了**认证流程**（`auth/login`），走 Agent 的 method 或"启动并重连"的终端方式；
-- 会话建立是 `session/new` **或 `session/resume`**（v1 里 `resume` 是 capability 门控的，
-  v2 把它摆到了主流程上）；
-- 新增/独立成页的有 **Session Delete**、**Slash Commands**、**Errors**。
-
-**动手前要先答的问题：**
-
-1. **我们宣告的是 v1，v2 是否要求同时支持两者？** 规范里有没有协商（version negotiation）？
-2. v2 是否**移除**了我们依赖的东西？（v1 的 14 个 `session/update` 变体在 v2 里对应什么）
-3. **opencode v2 的面（`/api/*`）不需要动**——它只是界面适配层，与 ACP 版本无关。
-   所以这次改动的边界很清楚：**只动 `src/acp/**` 和翻译层**，但翻译层是"最核心的一个文件"。
-4. v1 的 `docs/ACP-MATRIX.md` 是**逐条实测**得来的；v2 要重做一遍同样的实测，不要照抄结论。
-
-**风险**：翻译层是单点，改它等于动所有渲染路径。按 AGENTS.md 铁律 6，**先对规范、再动手**；
-按铁律 8，**每个变化都要在真 TUI 里按屏幕验收**。
+**风险**：v2 是 Preview，schema/API 可能变化；翻译层是所有渲染路径的交汇点，所以每个 v2 变更都
+要按 schema 检查，并在真实 TUI 上验收，不能只靠 JSON 断言。
 
 ---
 
