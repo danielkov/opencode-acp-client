@@ -122,6 +122,32 @@ describe('ACP v2 dual stack', () => {
     }
   });
 
+  it('routes v2 agent-owned terminal output onto its tool card', async () => {
+    const updates: Array<{ sessionUpdate?: string; toolCallId?: string; content?: Array<{ content?: { text?: string } }> }> = [];
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [FAKE_V2],
+      protocolVersion: 2,
+      env: { FAKE_V2_TERMINAL: '1' },
+      promptTimeoutMs: 5000,
+      onLog: () => undefined,
+    });
+    try {
+      await client.initialize();
+      client.on('update', (_session, update) => updates.push(update as never));
+      const session = await client.newSession(process.cwd());
+      await client.prompt(session.sessionId, [{ type: 'text', text: 'hi' }]);
+      const text = updates
+        .filter((u) => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'term_tool_1')
+        .flatMap((u) => u.content ?? [])
+        .map((part) => part.content?.text ?? '')
+        .join('');
+      expect(text).toContain('TERM_OUTPUT_OK');
+    } finally {
+      await client.dispose();
+    }
+  });
+
   it('converts v2 structured diff content to the v1 diff the translator renders', async () => {
     const updates: Array<{ sessionUpdate?: string; content?: Array<{ type?: string; path?: string; newText?: string }> }> = [];
     const client = new AcpClient({
@@ -167,6 +193,43 @@ describe('ACP v2 dual stack', () => {
         .map((u) => u.content?.text ?? '')
         .join('');
       expect(text).toBe('hello from ACP v2');
+    } finally {
+      await client.dispose();
+    }
+  });
+
+  it('exposes v2 tool/terminal cancellation only on a v2 connection', async () => {
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [FAKE_V2],
+      protocolVersion: 2,
+      promptTimeoutMs: 5000,
+      onLog: () => undefined,
+    });
+    try {
+      await client.initialize();
+      const session = await client.newSession(process.cwd());
+      await expect(client.cancelToolCall(session.sessionId, 'tool_1')).resolves.toBeUndefined();
+      await expect(client.cancelTerminal(session.sessionId, 'term_1')).resolves.toBeUndefined();
+    } finally {
+      await client.dispose();
+    }
+  });
+
+  it('calls v2 session/set_title when the agent advertises the capability', async () => {
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [FAKE_V2],
+      protocolVersion: 2,
+      env: { FAKE_V2_TITLE: '1' },
+      promptTimeoutMs: 5000,
+      onLog: (line) => console.log('LOG', line),
+    });
+    try {
+      const caps = await client.initialize();
+      expect(caps.setTitle).toBe(true);
+      const session = await client.newSession(process.cwd());
+      await expect(client.setTitle(session.sessionId, 'Renamed by v2')).resolves.toBe('Renamed by v2');
     } finally {
       await client.dispose();
     }

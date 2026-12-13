@@ -123,14 +123,13 @@ info/config/usage updates — normalised into the existing v1 translator.
 
 **Still open before this could be considered complete:**
 
-- `subagent_update`/background sessions, agent-owned terminals and
-  `tool_call/cancel`/`terminal/cancel`;
-- `session/set_title`, auth and notice/compaction/session-message updates;
+- background work, auth, notice/compaction/session-message updates, and a UI gesture for
+  `tool_call/cancel`/`terminal/cancel` (the AcpClient methods exist);
 - full real-TUI parity: the passing v2 subset is `history`, `plan`, `todo`, `permission`,
-  `form`, `cancel`, `restore-tab`, `restore-turn`, `rich-tools` and `variant`; `subagent`, `cd`,
-  `multi-tab-resume`, `patrol` and the standalone/service-restart modes are still open;
+  `form`, `cancel`, `restore-tab`, `restore-turn`, `rich-tools`, `variant`, `subagent`, `cd`,
+  `patrol`, `standalone` and `service-restart`; `multi-tab-resume` still has a tab-switch race;
 - automated real-agent conversation/resume (the scripts spend tokens, so they stay outside the
-  default gate); both `claude-agent-acp` and `codex-acp` now pass a 3-turn conversation and a
+  default gate); both `claude-agent-acp` and `codex-acp` pass a 3-turn conversation and a
   cross-process resume with replayed marker.
 
 **Risk:** v2 is a Preview and its schema/API can change. The translation layer is the single point

@@ -44,12 +44,11 @@ update —— 全部归一化进现有 v1 翻译器。
 
 **要算完整前仍未完成：**
 
-- `subagent_update`/background 会话、agent-owned terminal 以及
-  `tool_call/cancel`/`terminal/cancel`；
-- `session/set_title`、auth、notice/compaction/session-message update；
+- background work、auth、notice/compaction/session-message update，以及 per-tool/per-terminal
+  cancel 的 UI 手势（AcpClient 方法已存在）；
 - 完整真实 TUI 对等：v2 当前通过 `history`、`plan`、`todo`、`permission`、`form`、`cancel`、
-  `restore-tab`、`restore-turn`、`rich-tools`、`variant`；`subagent`、`cd`、
-  `multi-tab-resume`、`patrol` 和 standalone/service-restart 仍未覆盖；
+  `restore-tab`、`restore-turn`、`rich-tools`、`variant`、`subagent`、`cd`、`patrol`、
+  `standalone`、`service-restart`；`multi-tab-resume` 仍有 tab 切换竞态；
 - 真实 agent conversation/resume 尚未自动化（脚本消耗 token，不进默认门控）；两个参考 adapter
   现在都能通过 3 轮真实对话和带回放 marker 的跨进程 resume。
 

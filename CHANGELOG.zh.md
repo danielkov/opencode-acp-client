@@ -14,10 +14,12 @@
   `OPENCODE_ACP_CLIENT_ACP_V2=1`）协商 v2；v1 仍是默认且保持不变。v2 支持
   session new/list/resume/delete、prompt 确认 + idle `state_update`、权限、form elicitation、
   config options 以及核心 transcript/tool/plan update；v2 的 message upsert 和结构化 diff 会适配到
-  v1 渲染器，`session/resume` 会请求并收集回放，恢复的 v2 会话保留 transcript。不支持的 v2 变体
-  会记录日志，不会静默丢弃。claude-agent-acp / codex-acp 的真实 3 轮对话与跨进程 resume/回放
-  均通过；v2 TUI 子集覆盖 plan/todo、permission/form、cancel、restore 和 rich tools。见
-  [docs/ACP-V2.zh.md](docs/ACP-V2.zh.md)。
+  v1 渲染器，`session/resume` 会请求并收集回放，恢复的 v2 会话保留 transcript。v2 subagent
+  映射到 child SessionRecords，agent-owned terminal 输出挂到对应 tool card，agent 宣告时转发
+  `session/set_title`，没有 `session/load` 时 `/cd` 使用 v2 resume。不支持的 v2 变体会记录日志，
+  不会静默丢弃。claude-agent-acp / codex-acp 的真实 3 轮对话与跨进程 resume/回放均通过；v2 TUI
+  子集覆盖 plan/todo、permission/form、cancel、restore、rich tools、subagent 和 `/cd`。ACP SDK
+  升级到 2.15.0。见 [docs/ACP-V2.zh.md](docs/ACP-V2.zh.md)。
 - **新 Rust CLI 的 feature-flag 探测返回规范形状。** `GET /api/experimental/flag` 返回
   `{location,data:{full_codemode:false,mcp_apps:false}}`，不再落到未知路由的 `[]`；新 Rust CLI
   不再记录 unhandled route，Code Mode/MCP Apps 在具备 ACP 后端实现前不会被宣告为可用。

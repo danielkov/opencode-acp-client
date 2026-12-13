@@ -38,7 +38,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     reply({
       protocolVersion: 2,
       info: { name: 'fake-v2', title: 'Fake V2', version: '1.0.0' },
-      capabilities: { session: {} },
+      capabilities: { session: process.env.FAKE_V2_TITLE === '1' ? { title: {} } : {} },
     });
     return;
   }
@@ -56,6 +56,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       }],
       availableCommands: [],
     });
+    return;
+  }
+  if (message.method === 'tool_call/cancel' || message.method === 'terminal/cancel') {
+    reply({});
+    return;
+  }
+  if (message.method === 'session/set_title') {
+    reply({ title: message.params?.title });
     return;
   }
   if (message.method === 'session/resume') {
@@ -119,6 +127,27 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     // Let the bridge attach its translator after session/new/config reconciliation, like a real
     // agent that starts streaming after the prompt response.
     setTimeout(() => {
+      if (process.env.FAKE_V2_TERMINAL === '1') {
+        update(id, {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'term_tool_1',
+          title: 'run command',
+          kind: 'execute',
+          status: 'in_progress',
+          content: [{ type: 'terminal', terminalId: 'term_1' }],
+        });
+        update(id, { sessionUpdate: 'terminal_update', terminalId: 'term_1', command: 'echo TERM' });
+        update(id, {
+          sessionUpdate: 'terminal_output_chunk',
+          terminalId: 'term_1',
+          data: Buffer.from('TERM_OUTPUT_OK\n').toString('base64'),
+        });
+        update(id, {
+          sessionUpdate: 'terminal_update',
+          terminalId: 'term_1',
+          exitStatus: { exitCode: 0 },
+        });
+      }
       if (process.env.FAKE_V2_DIFF === '1') {
         update(id, {
           sessionUpdate: 'tool_call_update',

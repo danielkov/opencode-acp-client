@@ -30,18 +30,26 @@ OPENCODE_ACP_CLIENT_ACP_V2=1 oc-acp-client -- <agent>
   `tool_call_content_chunk`、`plan_update`（items/markdown）、`session_info_update`、
   `config_option_update`、`available_commands_update`、`usage_update`；
 - v2 `session/set_config_option`，使用它要求的 `{type:'id', value}` envelope。
+- v2 `session/set_title`（agent 宣告 `capabilities.session.title` 时）：重命名路由会先请求
+  agent，被拒绝则保留本地标题。
+- v2 `subagent_update`：parent→child 关联映射到现有 child SessionRecord，子会话 update/state
+  驱动 Subagent card、子会话 transcript 和 Subagents tab。
+- v2 agent-owned terminal 输出（`terminal_update` / `terminal_output_chunk`）会累计并挂到引用该
+  terminal 的 tool call 上；`tool_call/cancel`、`terminal/cancel` 已作为 `AcpClient` 方法提供
+  （UI 暂未单独触发）。
+- v2 `/cd`：没有 `session/load` 时用 `session/resume` 请求新 cwd；agent 拒绝目录变更时保留原
+  拒绝语义。
 
 **不翻译**（每种变体只记一次日志）：
 
 - `agent_message` / `agent_thought` upsert 已支持（只把新增 text 后缀作为 v1 chunk 发出；
   重复或冲突的快照忽略）。流式 chunk 仍是常规路径；
 - `state_update` 只用于结束 turn，不进入 v1 翻译器；
-- `notice`、`compaction_update`、`compaction_summary_chunk`、`subagent_update`、
-  `session_message`、`session_message_chunk`、`terminal_update`、`terminal_output_chunk`、
-  `plan_removed`、`replay_complete`。
+- `notice`、`compaction_update`、`compaction_summary_chunk`、`session_message`、
+  `session_message_chunk`、`plan_removed`、`replay_complete`。
 
-background work、subagent、v2 terminal 所有权、`tool_call/cancel` / `terminal/cancel` 暂未暴露。
-桥没有 v2 的 client filesystem/terminal 执行面，只宣告 form elicitation。
+background work 暂未呈现；`tool_call/cancel` / `terminal/cancel` 已有 client 方法，但 UI 还没有
+单独触发手势。桥没有 v2 的 client filesystem/terminal 执行面，只宣告 form elicitation。
 
 ## 验证
 
@@ -52,7 +60,7 @@ background work、subagent、v2 terminal 所有权、`tool_call/cancel` / `termi
 断言跑在 v2 上。已通过的模式：
 
 - `history`、`plan`、`todo`、`permission`、`form`、`cancel`、`restore-tab`、`restore-turn`、
-  `rich-tools`、`variant`。
+  `rich-tools`、`variant`、`subagent`、`cd`、`patrol`、`standalone`、`service-restart`。
 
 真实 adapter（消耗 token）：
 
@@ -60,6 +68,8 @@ background work、subagent、v2 terminal 所有权、`tool_call/cancel` / `termi
   set_config_option，以及跨进程 resume + 回放 marker；
 - `codex-acp`（设置 `CODEX_PATH`）：v2 initialize、session/new、3 轮真实对话，以及跨进程
   resume + 回放 marker。
+- v2 `session/set_title` 有 AcpClient 与桥级测试；subagent、terminal 映射有单测，并跑过真实
+  TUI 的 subagent 模式。
 
 ```bash
 # 不带 prompt，不花 token
@@ -77,8 +87,8 @@ OPENCODE_BIN="$(command -v opencode)" bash scripts/e2e-acp-v2-tui.sh
 # MODES="plan todo restore-tab" ... 只跑部分
 ```
 
-真实屏幕上仍未覆盖：`subagent`（v2 subagent update 尚未映射）、`cd`（v2 `/cd` 仍因没有
-`session/load` 被拒）、`multi-tab-resume`（持久化 map 仍写 v1 fixture）、`patrol`，以及
-standalone/service-restart。v1 默认门控仍全绿；这些是 v2 对等缺口，不是 v1 回归。
+真实屏幕上仍未覆盖：`multi-tab-resume`（bridge 已能启动且两个 tab 都有回放，但 tab 切换/
+loading 断言仍存在竞态）。background work、auth、per-tool/per-terminal cancel 的 UI 触发仍待补。
+v1 默认门控仍全绿；这些是 v2 对等缺口，不是 v1 回归。
 
 v1 仍是默认门控。v2 是 Preview，schema/API 仍可能变化；该分支不合并 `main`，也不从中发版。

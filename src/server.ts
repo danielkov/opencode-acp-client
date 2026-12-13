@@ -2654,11 +2654,14 @@ export class BridgeServer {
       // agent declines, nothing has changed and the refusal is the agent's own words.
       const agent = this.agents.get(record.session.id);
       if (agent && record.acpSessionId) {
-        if (!agent.capabilities.loadSession) {
+        const canReload =
+          agent.capabilities.loadSession ||
+          (agent.capabilities.v2 && agent.capabilities.resumeSessions);
+        if (!canReload) {
           json(
             {
               _tag: 'InvalidRequestError',
-              message: 'this agent cannot change a session directory (no session/load capability)',
+              message: 'this agent cannot change a session directory (no session/load or v2 resume)',
             },
             400,
           );
@@ -2669,7 +2672,13 @@ export class BridgeServer {
         translator?.mute();
         try {
           await this.withMutedConfigUpdates(record.session.id, async () => {
-            await agent.loadSession(record.acpSessionId!, directory);
+            if (agent.capabilities.loadSession) {
+              await agent.loadSession(record.acpSessionId!, directory);
+            } else {
+              // v2 has no session/load. Resume with the new cwd; an agent that considers a
+              // directory change invalid rejects it and the route returns its refusal.
+              await agent.resumeSession(record.acpSessionId!, directory);
+            }
             await this.reconcileSessionMode(record, agent, record.acpSessionId!, activeModeBeforeMove);
           });
         } catch (err) {
@@ -2848,13 +2857,21 @@ export class BridgeServer {
     if ((rest === '' && method === 'PATCH') || (rest === '/rename' && method === 'POST')) {
       // Both spellings land here and do exactly the same thing; there is no
       // spelling-dependent behaviour, so nothing branches on which one it was.
-      const title = titleFrom(body);
+      let title = titleFrom(body);
       if (title) {
-        // Local only, and that is the whole feature: ACP has no client-side way to
-        // set a session title — the registry (stable and unstable) has no rename or
-        // title method, and `session/set_config_option` cannot carry free text.
-        // Renaming in the TUI therefore works exactly as before: the record changes
-        // and `session.renamed` goes out (the only event its store reads for this).
+        // v2 advertises `session/set_title`; tell the agent when it can store the name too.
+        // Older agents (and v1) keep the local-only rename that this bridge has always done.
+        const titleAgent = this.agents.get(record.session.id);
+        if (titleAgent?.capabilities.setTitle && record.acpSessionId) {
+          try {
+            title = await titleAgent.setTitle(record.acpSessionId, title);
+          } catch (error) {
+            this.log(
+              `[bridge] session/set_title failed for ${record.session.id}; keeping local title: ` +
+                `${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
         record.session.title = title;
         // The title is the user's: the derived fallback must not replace it.
         record.titleFromUser = true;

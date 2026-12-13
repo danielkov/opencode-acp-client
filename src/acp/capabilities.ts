@@ -56,6 +56,8 @@ export interface EffectiveCapabilities {
   agentId?: string;
   /** True when this connection negotiated ACP v2 (Preview). */
   v2: boolean;
+  /** v2: the agent accepts `session/set_title`. */
+  setTitle: boolean;
 }
 
 /**
@@ -74,6 +76,7 @@ export const NO_CAPABILITIES: EffectiveCapabilities = {
   childSessionUpdates: false,
   agentName: 'unknown',
   v2: false,
+  setTitle: false,
 };
 
 /**
@@ -102,6 +105,7 @@ export function effectiveCapabilities(result: InitializeResponse | undefined): E
     agentName: displayName(result.agentInfo),
     ...(result.agentInfo?.name ? { agentId: result.agentInfo.name } : {}),
     v2: false,
+    setTitle: false,
   };
 }
 
@@ -328,9 +332,10 @@ export function effectiveCapabilitiesV2(result: V2InitializeResponse | undefined
     audio: prompt.audio !== undefined && prompt.audio !== null,
     embeddedContext: prompt.embeddedContext !== undefined && prompt.embeddedContext !== null,
     reported: result.capabilities !== undefined,
-    childSessionUpdates: false,
+    childSessionUpdates: true,
     agentName: displayName(result.info),
     ...(result.info?.name ? { agentId: result.info.name } : {}),
     v2: true,
+    setTitle: session?.title !== undefined && session?.title !== null,
   };
 }

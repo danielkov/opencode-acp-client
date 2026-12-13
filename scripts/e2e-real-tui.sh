@@ -77,6 +77,10 @@ if [ "${ACP_V2:-}" = "1" ]; then
 else
   FAKE_AGENT="${FAKE_AGENT:-node $REPO/tests/fake-acp-agent.mjs}"
 fi
+# The multi-tab fixture writes its agent command into the session map, where it must be split into
+# command + args rather than one shell string.
+FAKE_AGENT_CMD="${FAKE_AGENT%% *}"
+FAKE_AGENT_ARGS="${FAKE_AGENT#* }"
 # ★ Resolve the client from PATH when the home-relative default is absent.
 #
 # `$HOME/.opencode/bin/opencode` is where the official installer puts it, but this script's
@@ -658,10 +662,10 @@ PYEOF
   # The new bridge must receive the TUI's re-read and answer it from the agent's own replay.
   # `wait_for_log_after` is a mode-local helper elsewhere in this file (different signature), so the
   # wait here is the plain contract: the NEW bridge's log names the ACP load.
-  for _ in $(seq 1 90); do LOG="$(ls -t "$SVC_STATE"/log/*.log 2>/dev/null | head -1)"; grep -q 'history: asking the agent to load' "$LOG" 2>/dev/null && break; sleep 1; done
-  grep -q 'history: asking the agent to load' "$LOG" 2>/dev/null \
-    && ok "the restarted bridge loaded the session over ACP for the reconnected TUI" \
-    || fail "the restarted bridge never loaded the session (no ACP load in its log)"
+  for _ in $(seq 1 90); do LOG="$(ls -t "$SVC_STATE"/log/*.log 2>/dev/null | head -1)"; grep -Eq "history: asking the agent to load|resumed .* with replay" "$LOG" 2>/dev/null && break; sleep 1; done
+  grep -Eq "history: asking the agent to load|resumed .* with replay" "$LOG" 2>/dev/null \
+    && ok "the restarted bridge restored the session over ACP for the reconnected TUI" \
+    || fail "the restarted bridge never restored the session (no load/resume in its log)"
 
   send_prompt "after the service restart"
   wait_for_pane 'after the service restart' 'the second prompt row' 30 \
@@ -2394,7 +2398,14 @@ fi
 # ---------------------------------------------------------------------------
 if [ "$MODE" = "multi-tab-resume" ]; then
   tmux kill-session -t "$BRIDGE" 2>/dev/null || true
-  sleep 0.5
+  # A SIGHUP'd bridge can hold both the tmux name and the port for a moment; starting the
+  # replacement before either is free made the new process die with EADDRINUSE / duplicate
+  # session, while every symptom pointed at the TUI.
+  for _ in $(seq 1 30); do
+    tmux has-session -t "$BRIDGE" 2>/dev/null || break
+    sleep 0.2
+  done
+  for _ in $(seq 1 30); do curl -s -m 1 -o /dev/null "$URL/api/info" || break; sleep 0.2; done
 
   TAB1="ses_multitab010000000000000"
   TAB2="ses_multitab020000000000000"
@@ -2405,14 +2416,14 @@ if [ "$MODE" = "multi-tab-resume" ]; then
     "directory": "$WORK",
     "title": "Imported old conversation",
     "updatedAt": 1700000002000,
-    "agent": { "command": "node", "args": ["$REPO/tests/fake-acp-agent.mjs"] }
+    "agent": { "command": "$FAKE_AGENT_CMD", "args": ["$FAKE_AGENT_ARGS"] }
   },
   "$TAB2": {
     "acpSessionId": "agent-tab-2",
     "directory": "$WORK",
     "title": "Second persisted tab",
     "updatedAt": 1700000001000,
-    "agent": { "command": "node", "args": ["$REPO/tests/fake-acp-agent.mjs"] }
+    "agent": { "command": "$FAKE_AGENT_CMD", "args": ["$FAKE_AGENT_ARGS"] }
   }
 }
 EOF
@@ -2433,8 +2444,8 @@ EOF
 EOF
 
   tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
-    "cd $REPO && env $FAKE_ENV OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json node dist/index.js serve --port $PORT $WORK \
-     --bridge-log $LOG -- $FAKE_AGENT"
+    "cd $REPO && env $FAKE_ENV OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG=$LOG node dist/index.js serve --port $PORT $WORK \
+     -- $FAKE_AGENT"
   for _ in $(seq 1 40); do sleep 0.5; bridge_ready && break; done
   bridge_ready || { fail "the bridge never came up for multi-tab-resume (or the port is held by another server)"; exit 1; }
   ok "bridge ready for multi-tab-resume"

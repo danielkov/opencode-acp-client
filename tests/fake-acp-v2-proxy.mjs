@@ -179,7 +179,42 @@ function onChildMessage(message) {
         send({ jsonrpc: '2.0', method: 'session/update', params: { ...params, update } });
         return;
       }
-      if (message.method === 'opencode/session/child_update') return;
+      if (message.method === 'opencode/session/child_update') {
+        const e = message.params ?? {};
+        const parent = typeof e.rootSessionId === 'string' ? e.rootSessionId : undefined;
+        const child = typeof e.childSessionId === 'string' ? e.childSessionId : undefined;
+        if (!parent || !child) return;
+        if (e.type === 'status') {
+          const status = e.status;
+          const state =
+            status === 'completed' || status === 'failed' || status === 'interrupted'
+              ? { state: 'idle', stopReason: status === 'interrupted' ? 'cancelled' : 'end_turn' }
+              : { state: 'running' };
+          send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: parent,
+              update: {
+                sessionUpdate: 'subagent_update',
+                sessionId: child,
+                ...(typeof e.title === 'string' ? { title: e.title } : {}),
+                ...(typeof e.prompt === 'string' ? { description: e.prompt } : {}),
+                state,
+              },
+            },
+          });
+          return;
+        }
+        if (e.type === 'update' && e.update) {
+          const update = translateUpdate(e.update);
+          if (update) {
+            send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: child, update } });
+          }
+          return;
+        }
+        return;
+      }
       log(`ignoring agent notification ${message.method}`);
       return;
     }

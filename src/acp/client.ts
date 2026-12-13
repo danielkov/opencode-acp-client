@@ -310,6 +310,12 @@ export class AcpClient extends EventEmitter<AcpEvents> {
   private readonly v2Ignored = new Set<string>();
   /** Latest full text per v2 message, so an upsert-only agent is not silently blank. */
   private readonly v2MessageText = new Map<string, string>();
+  /** v2 child session id -> the immediate parent session id. */
+  private readonly v2ChildParents = new Map<string, string>();
+  /** v2 terminal id -> the tool call that references it. */
+  private readonly v2TerminalTools = new Map<string, string>();
+  /** v2 terminal id -> accumulated decoded output. */
+  private readonly v2TerminalOutput = new Map<string, string>();
   private agentVersion: string | undefined;
   private pendingRecordedFrames: JsonRpcMessage[] = [];
   private recordFlushed = false;
@@ -458,6 +464,101 @@ export class AcpClient extends EventEmitter<AcpEvents> {
     ) as ClientConnection;
   }
 
+  /** Remember which tool call owns a v2 terminal, so terminal output can reach its card. */
+  private noteV2TerminalTool(update: Record<string, unknown>): void {
+    const toolCallId = update['toolCallId'];
+    const content = update['content'];
+    if (typeof toolCallId !== 'string' || !Array.isArray(content)) return;
+    for (const block of content) {
+      if (!block || typeof block !== 'object') continue;
+      const b = block as Record<string, unknown>;
+      if (b['type'] === 'terminal' && typeof b['terminalId'] === 'string') {
+        this.v2TerminalTools.set(b['terminalId'], toolCallId);
+      }
+    }
+  }
+
+  /** Surface agent-owned terminal output on the tool card that references the terminal. */
+  private applyV2Terminal(sessionId: string, update: Record<string, unknown>): void {
+    const terminalId = update['terminalId'];
+    if (typeof terminalId !== 'string') return;
+    let text = this.v2TerminalOutput.get(terminalId) ?? '';
+    if (update['sessionUpdate'] === 'terminal_output_chunk' && typeof update['data'] === 'string') {
+      try {
+        text += Buffer.from(update['data'], 'base64').toString('utf8');
+      } catch {
+        return;
+      }
+    } else if (update['sessionUpdate'] === 'terminal_update') {
+      const output = update['output'];
+      if (output && typeof output === 'object' && typeof (output as { data?: unknown }).data === 'string') {
+        try {
+          text = Buffer.from((output as { data: string }).data, 'base64').toString('utf8');
+        } catch {
+          return;
+        }
+      }
+    }
+    this.v2TerminalOutput.set(terminalId, text);
+    const toolCallId = this.v2TerminalTools.get(terminalId);
+    if (!toolCallId) {
+      const key = `terminal:${terminalId}`;
+      if (!this.v2Ignored.has(key)) {
+        this.v2Ignored.add(key);
+        this.emit('log', `[acp] v2 terminal ${terminalId} has no referencing tool call yet; output retained`);
+      }
+      return;
+    }
+    const exitStatus = update['exitStatus'];
+    const failed =
+      exitStatus && typeof exitStatus === 'object' && typeof (exitStatus as { exitCode?: unknown }).exitCode === 'number'
+        ? (exitStatus as { exitCode: number }).exitCode !== 0
+        : false;
+    this.emit('update', sessionId, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId,
+      ...(exitStatus ? { status: failed ? 'failed' : 'completed' } : {}),
+      content: [{ type: 'content', content: { type: 'text', text } }],
+    } as SessionUpdate);
+  }
+
+  /** Register a v2 parent->child association and surface it to the subagent card. */
+  private handleV2Subagent(parentSessionId: string, update: Record<string, unknown>): void {
+    const childSessionId = update['sessionId'];
+    if (typeof childSessionId !== 'string' || childSessionId.length === 0) return;
+    this.v2ChildParents.set(childSessionId, parentSessionId);
+    const title = typeof update['title'] === 'string' ? update['title'] : undefined;
+    const description = typeof update['description'] === 'string' ? update['description'] : undefined;
+    const state = update['state'];
+    const stateName =
+      state && typeof state === 'object' && typeof (state as { state?: unknown }).state === 'string'
+        ? (state as { state: string }).state
+        : typeof state === 'string'
+          ? state
+          : undefined;
+    const stopReason =
+      state && typeof state === 'object' && typeof (state as { stopReason?: unknown }).stopReason === 'string'
+        ? (state as { stopReason: string }).stopReason
+        : undefined;
+    const status =
+      stateName === 'idle'
+        ? stopReason === 'cancelled'
+          ? 'interrupted'
+          : 'completed'
+        : stateName === 'running' || stateName === 'requires_action'
+          ? 'running'
+          : 'created';
+    this.emit('child', parentSessionId, {
+      rootSessionId: parentSessionId,
+      parentSessionId,
+      childSessionId,
+      ...(title ? { title } : {}),
+      ...(description ? { prompt: description } : {}),
+      type: 'status',
+      status,
+    });
+  }
+
   /** Text content from a v2 message upsert/chunk, concatenated across text blocks. */
   private v2TextContent(update: Record<string, unknown>): string | undefined {
     const content = update['content'];
@@ -586,6 +687,25 @@ export class AcpClient extends EventEmitter<AcpEvents> {
     this.flushRecordedFrames();
     this.emit('log', `initialized${this.v2 ? ' (ACP v2)' : ''}: ${JSON.stringify(this.caps)}`);
     return this.caps;
+  }
+
+  /** v2 `tool_call/cancel`. The caller must check the tool's own `capabilities.cancel`. */
+  async cancelToolCall(sessionId: string, toolCallId: string): Promise<void> {
+    if (!this.v2) throw new AcpMethodNotFound('tool_call/cancel');
+    await this.request('tool_call/cancel', { sessionId, toolCallId });
+  }
+
+  /** v2 `terminal/cancel`. The caller must check the terminal's own `capabilities.cancel`. */
+  async cancelTerminal(sessionId: string, terminalId: string): Promise<void> {
+    if (!this.v2) throw new AcpMethodNotFound('terminal/cancel');
+    await this.request('terminal/cancel', { sessionId, terminalId });
+  }
+
+  /** v2 `session/set_title`; the capability decides whether this may be called. */
+  async setTitle(sessionId: string, title: string): Promise<string> {
+    if (!this.capabilities.setTitle) throw new AcpMethodNotFound('session/set_title');
+    const result = await this.request<{ title?: unknown }>('session/set_title', { sessionId, title });
+    return typeof result.title === 'string' ? result.title : title;
   }
 
   async newSession(cwd: string): Promise<SessionNewResponse> {
@@ -1446,6 +1566,47 @@ export class AcpClient extends EventEmitter<AcpEvents> {
   private async onUpdate(sessionId: string, update: SessionUpdate, paramsMeta?: unknown): Promise<void> {
     if (this.v2) {
       const raw = update as unknown as Record<string, unknown>;
+      if (raw['sessionUpdate'] === 'terminal_update' || raw['sessionUpdate'] === 'terminal_output_chunk') {
+        this.applyV2Terminal(sessionId, raw);
+        return;
+      }
+      if (raw['sessionUpdate'] === 'subagent_update') {
+        this.handleV2Subagent(sessionId, raw);
+        return;
+      }
+      const parent = this.v2ChildParents.get(sessionId);
+      if (parent) {
+        if (raw['sessionUpdate'] === 'state_update') {
+          const state = raw['state'];
+          const status =
+            state === 'idle'
+              ? raw['stopReason'] === 'cancelled'
+                ? 'interrupted'
+                : 'completed'
+              : state === 'running' || state === 'requires_action'
+                ? 'running'
+                : undefined;
+          if (status) {
+            this.emit('child', parent, {
+              rootSessionId: parent,
+              childSessionId: sessionId,
+              type: 'status',
+              status,
+            });
+          }
+          return;
+        }
+        const childUpdate = v2UpdateToV1(raw);
+        if (childUpdate) {
+          this.emit('child', parent, {
+            rootSessionId: parent,
+            childSessionId: sessionId,
+            type: 'update',
+            update: childUpdate,
+          });
+        }
+        return;
+      }
       if (raw['sessionUpdate'] === 'state_update') {
         this.settleV2Turn(sessionId, raw);
         return;
@@ -1453,6 +1614,9 @@ export class AcpClient extends EventEmitter<AcpEvents> {
       if (raw['sessionUpdate'] === 'agent_message' || raw['sessionUpdate'] === 'agent_thought') {
         this.applyV2MessageUpsert(sessionId, raw, raw['sessionUpdate'] === 'agent_thought' ? 'thought' : 'text');
         return;
+      }
+      if (raw['sessionUpdate'] === 'tool_call_update') {
+        this.noteV2TerminalTool(raw);
       }
       if (raw['sessionUpdate'] === 'agent_message_chunk' || raw['sessionUpdate'] === 'agent_thought_chunk') {
         this.noteV2Chunk(sessionId, raw, raw['sessionUpdate'] === 'agent_thought_chunk' ? 'thought' : 'text');

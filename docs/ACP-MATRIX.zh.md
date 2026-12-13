@@ -15,7 +15,7 @@ ACP 一侧的来源是稳定版 schema **v1.25.0**
 |---|---|---|
 | **v1 稳定版（1.25.0）** | 目标 | `initialize` 发 `protocolVersion: 1`；13 个 client→agent 方法、11 个 agent→client 回调 + `$/cancel_request`、14 个 `session/update` 变体（翻译 10 个）。本文件所有 ✅ 都按这份 schema 判定 |
 | **unstable**（`schema.unstable.json`） | 选择性读取 | 读 `PromptResponse.usage`（opencode v2 唯一的用量上报，见 §4）。unstable 的**方法** `session/fork`、`providers/*`、`nes/*`、`session/set_model` **都不调用**：`set_model` 已移除，`fork` 即使 agent 宣告了也不用 |
-| **v2 Preview** | opt-in（`--acp-v2`） | 第二条连接路径（`src/acp/v2.ts`、`src/acp/client.ts`）协商 v2，把 `state_update` 作为 turn 结束信号，并把 v2 的 chunk/upsert/tool/plan/config update 归一化到本矩阵的 v1 翻译器。已支持：session new/list/resume/delete、prompt/cancel、权限、form elicitation、config options，以及已列出的 update 子集。暂未呈现：subagent/background、terminal 及其 cancel、notice/compaction、`session/set_title`/auth。默认仍是 v1；完整细节与缺口见 [ACP-V2.zh.md](ACP-V2.zh.md) |
+| **v2 Preview** | opt-in（`--acp-v2`） | 第二条连接路径（`src/acp/v2.ts`、`src/acp/client.ts`）协商 v2，把 `state_update` 作为 turn 结束信号，并把 v2 的 chunk/upsert/tool/plan/config update 归一化到本矩阵的 v1 翻译器。已支持：session new/list/resume/delete、prompt/cancel、权限、form elicitation、config options、`session/set_title`、subagent 关联、agent-owned terminal 输出挂到 tool card，以及已列出的 update 子集。暂未呈现：background work、auth、notice/compaction，以及 per-tool/per-terminal cancel 的 UI 手势。默认仍是 v1；完整细节与缺口见 [ACP-V2.zh.md](ACP-V2.zh.md) |
 
 用量在任何版本里都不受 capability 门控：`usage_update` 是 agent 随时可发的 update，`PromptResponse.usage` 是可选的。
 

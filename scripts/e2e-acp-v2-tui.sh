@@ -11,7 +11,7 @@
 # (notably subagent/background and an agent-owned terminal) are deliberately not here.
 set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODES="${MODES:-history plan todo permission form cancel restore-tab restore-turn rich-tools variant}"
+MODES="${MODES:-history plan todo permission form cancel restore-tab restore-turn rich-tools variant subagent cd patrol standalone service-restart}"
 FAILED=0
 for mode in $MODES; do
   echo "▸ ACP v2 TUI mode: $mode"

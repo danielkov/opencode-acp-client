@@ -16,6 +16,40 @@ afterEach(async () => {
 });
 
 describe('ACP v2 through the bridge', () => {
+  it('asks a v2 agent to store a user rename through session/set_title', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'oac-acp-v2-title-'));
+    dirs.push(dir);
+    const server = new BridgeServer({
+      command: process.execPath,
+      args: [FAKE_V2],
+      directory: dir,
+      port: 0,
+      acpProtocolVersion: 2,
+      env: { FAKE_V2_TITLE: '1' },
+      onLog: () => undefined,
+    });
+    servers.push(server);
+    const { host, port } = await server.listen();
+    const base = `http://${host}:${port}`;
+    const created = await fetch(`${base}/api/session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    const sessionId = ((await created.json()) as { data: { id: string } }).data.id;
+    await fetch(`${base}/api/session/${sessionId}/prompt`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'start' }),
+    });
+    const renamed = await fetch(`${base}/api/session/${sessionId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'Stored by v2' }),
+    });
+    expect(renamed.status).toBe(204);
+  });
+
   it('runs a v2 prompt and projects the assistant text into the transcript', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'oac-acp-v2-'));
     dirs.push(dir);
