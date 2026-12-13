@@ -101,6 +101,27 @@ describe('ACP v2 dual stack', () => {
     }
   });
 
+  it('settles a v2 prompt as cancelled after session/cancel', async () => {
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [FAKE_V2],
+      protocolVersion: 2,
+      env: { FAKE_V2_CANCEL: '1' },
+      promptTimeoutMs: 5000,
+      onLog: () => undefined,
+    });
+    try {
+      await client.initialize();
+      const session = await client.newSession(process.cwd());
+      const pending = client.prompt(session.sessionId, [{ type: 'text', text: 'wait' }]);
+      setTimeout(() => client.cancel(session.sessionId), 50);
+      const result = await pending;
+      expect(result.stopReason).toBe('cancelled');
+    } finally {
+      await client.dispose();
+    }
+  });
+
   it('uses the v2 id envelope for session/set_config_option', async () => {
     const client = new AcpClient({
       command: process.execPath,

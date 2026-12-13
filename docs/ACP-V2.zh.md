@@ -52,4 +52,12 @@ background work、subagent、v2 terminal 所有权、`tool_call/cancel` / `termi
 - `claude-agent-acp`：v2 initialize、session/new、text prompt、tool prompt、session/set_config_option；
 - `codex-acp`（设置 `CODEX_PATH`）：v2 initialize、session/new、text prompt。
 
+`pnpm build` 后可复现真实 adapter 探测：
+
+```bash
+node scripts/e2e-acp-v2.mjs -- claude-agent-acp
+CODEX_PATH="$(command -v codex)" node scripts/e2e-acp-v2.mjs -- <codex-acp command>
+# 加 PROMPT=1 才会发送一条很小的 prompt
+```
+
 v1 套件仍是默认门控。v2 是 Preview，schema/API 仍可能变化。

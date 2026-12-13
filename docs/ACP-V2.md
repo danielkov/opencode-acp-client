@@ -56,4 +56,12 @@ Manual real-adapter probes used during the implementation:
 - `claude-agent-acp` — v2 initialize, session/new, text prompt, tool prompt, session/set_config_option;
 - `codex-acp` (with `CODEX_PATH`) — v2 initialize, session/new, text prompt.
 
+Reproduce the real-adapter probe after `pnpm build`:
+
+```bash
+node scripts/e2e-acp-v2.mjs -- claude-agent-acp
+CODEX_PATH="$(command -v codex)" node scripts/e2e-acp-v2.mjs -- <codex-acp command>
+# add PROMPT=1 to send a tiny prompt
+```
+
 The v1 suite remains the default gate. v2 is a Preview and its schema/API can change.

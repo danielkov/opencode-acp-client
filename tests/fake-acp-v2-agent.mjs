@@ -82,6 +82,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const id = message.params.sessionId;
     reply({ messageId: 'msg_user_1' });
     update(id, { sessionUpdate: 'state_update', state: 'running' });
+    if (process.env.FAKE_V2_CANCEL === '1') {
+      return;
+    }
     if (process.env.FAKE_V2_PERMISSION === '1') {
       send({
         jsonrpc: '2.0',
@@ -144,7 +147,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }, 200);
     return;
   }
-  if (message.method === 'session/cancel') return;
+  if (message.method === 'session/cancel') {
+    update(message.params.sessionId, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'cancelled' });
+    return;
+  }
   if (message.id !== undefined) {
     send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'method not found' } });
   }
