@@ -2542,12 +2542,15 @@ fi
 # Shared composer mode/model pickers for `MODE=mode-confirm` and `MODE=variant`.
 pick_bare_mode() {  # $1 = target mode regex (case-insensitive), matched on composer footer only
   local target="$1"
-  for _ in $(seq 1 6); do
+  # 20 attempts, not 6: under the six-way gate the footer repaint can lag well past 2.4 s. The
+  # pane already shows the target while this loop is still cycling; a fixed short budget turns a
+  # correct selection into a failure.
+  for _ in $(seq 1 20); do
     if tmux capture-pane -p -t "$CLIENT" 2>/dev/null | grep -E 'Bare (One|Two)' | tail -1 | grep -qiE "$target"; then
       return 0
     fi
     tmux send-keys -t "$CLIENT" BTab
-    sleep 0.4
+    sleep 0.5
   done
   echo "  ! timed out switching mode to $target" >&2
   tmux capture-pane -p -t "$CLIENT" 2>&1 | sed 's/^/  │ /' >&2
