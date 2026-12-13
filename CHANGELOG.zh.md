@@ -311,7 +311,6 @@ agent：任何发送 PascalCase 参数键（`Path`、`Content`、`Target`、`Rep
 
 - README 列出本仓**真正驱动过的 11 个 agent**，每个都带自己的主页链接
 - `docs/AGENT-CAPABILITIES.zh.md` 覆盖全部 11 个，每个都写了当初花时间才弄明白的细节
-- `docs/ROADMAP.zh.md` 记下 ACP 的 **远程 HTTP/WebSocket transport RFD**（不是第二种正式 transport）是刻意不实现，并写清了原因
 
 ### 已知限制
 

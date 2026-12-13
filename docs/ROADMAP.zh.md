@@ -99,36 +99,6 @@ SESSION-LIFECYCLE.zh.md。
 
 **不做**：重新实现 opencode 自己的产品功能（推送、共享空间、云会话）—— 那属于 agent/服务端，不属于本桥。
 
-## 4. 跟踪 ACP 的远程 HTTP/WebSocket transport（RFD）
-
-**是什么**：ACP 目前（v1 和 v2 Preview）**唯一正式的 transport 是 stdio**。远程 transport 仍然是
-一个 **Active RFD**，不是协议功能：同一个 `/acp` endpoint 上的 Streamable HTTP（长连接 SSE）加
-WebSocket upgrade、HTTP/2、cookie、`Acp-Connection-Id` / `Acp-Session-Id` headers。在 RFD 稳定前，
-并不存在“只提供 HTTP 的 ACP agent”可以让这个桥去支持。
-
-**为什么现在不做：**
-
-1. **规范还没定。** RFD 仍是 Active，v2 Preview 明确不包含远程 transport，形状还会变；现在实现等于
-   实现一个 draft。
-2. **没有官方 agent 可验证。** RFD 的参考实现计划在 Goose，仍在进行中；现实中的 custom HTTP
-   transport 互不兼容。本仓不宣称没有实测过的能力（`AGENTS.md` 非协商条款 1）。
-3. **生命周期还没定。** 谁监听 `/acp`、`Acp-Connection-Id` / `Acp-Session-Id` 如何映射到 session、
-   断线重连是否恢复、SSE 与 WebSocket 两种 profile 如何共存、认证/cookie 如何组合，都还没有定论。
-
-**RFD 稳定后要先回答：**
-
-1. transport 是否已经稳定？客户端必须支持哪些 profile（Streamable HTTP、WebSocket，还是两者）？
-2. `/acp` 由用户的 agent 提供，还是由本桥提供？connection id / session id 如何分配和校验？
-3. 断线重连是继续 session，还是新建？HTTP 下的 resume/replay 语义是什么？
-4. session map 里的“可见 id ↔ agent id”如何映射到 HTTP identity model？
-5. 与现实中已有的 custom transport 如何共存？
-
-**参考**：
-
-- [Streamable HTTP & WebSocket Transport RFD](https://agentclientprotocol.com/rfds/streamable-http-websocket-transport)
-- [v2 Transports](https://agentclientprotocol.com/protocol/v2/transports)
-- [ACP v2 Preview — 远程 transport 不在其中](https://agentclientprotocol.com/announcements/acp-v2-preview)
-
 ## 记录之外
 
 这三件事**互不依赖**，可以按需要单独做。若以后有了更多待办，加在这一页而不是散落在各文档里

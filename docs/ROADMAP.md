@@ -190,41 +190,6 @@ that `fs/read` and `vcs` already follow.
 **Not planned**: re-implementing opencode's own product features (push notifications, shared spaces,
 cloud sessions) — they belong to the agent/server side, not to this bridge.
 
-## 5. Track ACP's remote HTTP/WebSocket transport (RFD)
-
-**What it is.** ACP defines **stdio as its only transport today**, in v1 and in the v2 Preview. A
-remote transport is an **active RFD**, not a protocol feature: Streamable HTTP with long-lived SSE
-streams, plus a WebSocket upgrade on the same `/acp` endpoint, HTTP/2, cookie support and
-`Acp-Connection-Id` / `Acp-Session-Id` headers. Until that RFD is stabilized there is no
-"HTTP-only ACP agent" for this bridge to support.
-
-**Why not now:**
-
-1. **It is not specified yet.** The RFD is Active, the v2 Preview explicitly excludes remote
-   transports, and the shape can still change. Implementing it now would be implementing a draft.
-2. **No official agent support to verify against.** The RFD's reference implementation is planned
-   in Goose and still in progress; custom HTTP transports exist but are not interoperable. This
-   repository does not claim a capability it has not exercised (`AGENTS.md`, non-negotiable #1).
-3. **The lifecycle is not settled.** Who serves the endpoint, how `Acp-Connection-Id` and
-   `Acp-Session-Id` map to sessions, whether reconnect resumes a session, how SSE and WebSocket
-   profiles coexist, and how authentication/cookies compose all remain open.
-
-**Questions to answer when the RFD stabilizes:**
-
-1. Is the transport stable enough to implement, and which profiles (Streamable HTTP, WebSocket, or
-   both) must a client support?
-2. Who serves `/acp` — the user's agent, or this bridge? How are `Acp-Connection-Id` and
-   `Acp-Session-Id` allocated and validated?
-3. Does a reconnect continue a session, and what does resume/replay mean over HTTP?
-4. How do the session map's visible-id ↔ agent-id pairs map to the HTTP identity model?
-5. How does this interact with the custom transports already used in the wild?
-
-**References**:
-
-- [Streamable HTTP & WebSocket Transport RFD](https://agentclientprotocol.com/rfds/streamable-http-websocket-transport)
-- [v2 Transports](https://agentclientprotocol.com/protocol/v2/transports)
-- [ACP v2 Preview — remote transports are not included](https://agentclientprotocol.com/announcements/acp-v2-preview)
-
 ## Outside the list
 
 These three are **independent of each other** and can be taken on separately as needed. If more
