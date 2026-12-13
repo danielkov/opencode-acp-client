@@ -122,6 +122,31 @@ describe('ACP v2 dual stack', () => {
     }
   });
 
+  it('turns an upsert-only v2 agent message into a v1 chunk', async () => {
+    const updates: Array<{ sessionUpdate?: string; content?: { text?: string } }> = [];
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [FAKE_V2],
+      protocolVersion: 2,
+      env: { FAKE_V2_UPSERT: '1' },
+      promptTimeoutMs: 5000,
+      onLog: () => undefined,
+    });
+    try {
+      await client.initialize();
+      client.on('update', (_session, update) => updates.push(update as never));
+      const session = await client.newSession(process.cwd());
+      await client.prompt(session.sessionId, [{ type: 'text', text: 'hi' }]);
+      const text = updates
+        .filter((u) => u.sessionUpdate === 'agent_message_chunk')
+        .map((u) => u.content?.text ?? '')
+        .join('');
+      expect(text).toBe('hello from ACP v2');
+    } finally {
+      await client.dispose();
+    }
+  });
+
   it('uses the v2 id envelope for session/set_config_option', async () => {
     const client = new AcpClient({
       command: process.execPath,

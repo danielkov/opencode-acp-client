@@ -308,6 +308,8 @@ export class AcpClient extends EventEmitter<AcpEvents> {
     { resolve: (value: PromptResponse) => void; reject: (error: Error) => void; timer?: NodeJS.Timeout }
   >();
   private readonly v2Ignored = new Set<string>();
+  /** Latest full text per v2 message, so an upsert-only agent is not silently blank. */
+  private readonly v2MessageText = new Map<string, string>();
   private agentVersion: string | undefined;
   private pendingRecordedFrames: JsonRpcMessage[] = [];
   private recordFlushed = false;
@@ -454,6 +456,58 @@ export class AcpClient extends EventEmitter<AcpEvents> {
         ),
       ),
     ) as ClientConnection;
+  }
+
+  /** Text content from a v2 message upsert/chunk, concatenated across text blocks. */
+  private v2TextContent(update: Record<string, unknown>): string | undefined {
+    const content = update['content'];
+    if (!Array.isArray(content)) return undefined;
+    const texts = content
+      .filter((block): block is { type: string; text: string } => {
+        return Boolean(block) && typeof block === 'object' && (block as { type?: unknown }).type === 'text'
+          && typeof (block as { text?: unknown }).text === 'string';
+      })
+      .map((block) => block.text);
+    return texts.length > 0 ? texts.join('') : undefined;
+  }
+
+  private v2MessageKey(sessionId: string, update: Record<string, unknown>, kind: 'text' | 'thought'): string | undefined {
+    const messageId = update['messageId'];
+    return typeof messageId === 'string' ? `${sessionId}\u0000${messageId}\u0000${kind}` : undefined;
+  }
+
+  /** Remember a streamed chunk so a later upsert can emit only the missing suffix. */
+  private noteV2Chunk(sessionId: string, update: Record<string, unknown>, kind: 'text' | 'thought'): void {
+    const key = this.v2MessageKey(sessionId, update, kind);
+    const text = this.v2TextContent(update);
+    if (!key || !text) return;
+    const prior = this.v2MessageText.get(key) ?? '';
+    // A chunk that is already covered by a preceding upsert is not emitted twice by the translator;
+    // normal chunk streams append, so unequal suffixes simply append to our cache.
+    if (prior.endsWith(text)) return;
+    this.v2MessageText.set(key, prior + text);
+  }
+
+  /**
+   * v2 permits a complete `agent_message` upsert instead of chunks. Convert the *new* suffix into a
+   * v1-shaped chunk so the existing translator creates the row; repeated snapshots carry no new
+   * text and are ignored.
+   */
+  private applyV2MessageUpsert(sessionId: string, update: Record<string, unknown>, kind: 'text' | 'thought'): void {
+    const key = this.v2MessageKey(sessionId, update, kind);
+    const text = this.v2TextContent(update);
+    if (!key || !text) return;
+    const prior = this.v2MessageText.get(key) ?? '';
+    if (text === prior || (prior.length > 0 && !text.startsWith(prior))) return;
+    const delta = text.slice(prior.length);
+    this.v2MessageText.set(key, text);
+    if (!delta) return;
+    this.emit('update', sessionId, {
+      sessionUpdate: kind === 'thought' ? 'agent_thought_chunk' : 'agent_message_chunk',
+      messageId: update['messageId'],
+      content: { type: 'text', text: delta },
+      ...(update['_meta'] ? { _meta: update['_meta'] } : {}),
+    } as SessionUpdate);
   }
 
   /** Complete a v2 prompt only on an idle transition with a stop reason. */
@@ -1384,6 +1438,13 @@ export class AcpClient extends EventEmitter<AcpEvents> {
       if (raw['sessionUpdate'] === 'state_update') {
         this.settleV2Turn(sessionId, raw);
         return;
+      }
+      if (raw['sessionUpdate'] === 'agent_message' || raw['sessionUpdate'] === 'agent_thought') {
+        this.applyV2MessageUpsert(sessionId, raw, raw['sessionUpdate'] === 'agent_thought' ? 'thought' : 'text');
+        return;
+      }
+      if (raw['sessionUpdate'] === 'agent_message_chunk' || raw['sessionUpdate'] === 'agent_thought_chunk') {
+        this.noteV2Chunk(sessionId, raw, raw['sessionUpdate'] === 'agent_thought_chunk' ? 'thought' : 'text');
       }
       const converted = v2UpdateToV1(raw);
       if (!converted) {

@@ -119,11 +119,19 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     // Let the bridge attach its translator after session/new/config reconciliation, like a real
     // agent that starts streaming after the prompt response.
     setTimeout(() => {
-      update(id, {
-        sessionUpdate: 'agent_message_chunk',
-        messageId: 'msg_agent_1',
-        content: { type: 'text', text: 'hello from ACP v2' },
-      });
+      if (process.env.FAKE_V2_UPSERT === '1') {
+        update(id, {
+          sessionUpdate: 'agent_message',
+          messageId: 'msg_agent_1',
+          content: [{ type: 'text', text: 'hello from ACP v2' }],
+        });
+      } else {
+        update(id, {
+          sessionUpdate: 'agent_message_chunk',
+          messageId: 'msg_agent_1',
+          content: { type: 'text', text: 'hello from ACP v2' },
+        });
+      }
       if (process.env.FAKE_V2_TOOL === '1') {
         update(id, {
           sessionUpdate: 'tool_call_update',
