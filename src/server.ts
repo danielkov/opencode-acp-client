@@ -373,6 +373,8 @@ export class BridgeServer {
   private readonly readLoadWaiters: ReadLoadWaiter[] = [];
   private static readonly OUT_OF_TURN_IDLE_MS = 300;
   private readonly loadingNoticesEmitted = new Set<string>();
+  /** Visible session IDs currently running `createAgentSession()` (through config reconcile). */
+  private readonly creatingSessions = new Set<string>();
   private readonly loadingNoticeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /**
    * `record\0agent session` pairs whose foreign updates were already reported.
@@ -612,6 +614,7 @@ export class BridgeServer {
     for (const timer of this.loadingNoticeTimers.values()) clearTimeout(timer);
     this.loadingNoticeTimers.clear();
     this.loadingNoticesEmitted.clear();
+    this.creatingSessions.clear();
     for (const timer of this.outOfTurnTimers.values()) clearTimeout(timer);
     this.outOfTurnTimers.clear();
     this.hub.closeAll();
@@ -2980,11 +2983,13 @@ export class BridgeServer {
       // ★ "Ready" must mean BOUND. An agent can be attached while the record has no agent session
       // (a failed restore unbinds it and leaves the agent cached so the first prompt can create in
       // it), and treating that as ready made `/message` serve an empty transcript forever — the
-      // retry on the next read never ran. Unbound always means "attempt the load again".
+      // retry on the next read never ran. Unbound always means "attempt the load again" — ONLY when
+      // the session actually has a bound or remembered history to load. A brand-new session
+      // (`POST /api/session`) has neither, so entering `loadTranscriptWithPriority` while
+      // `session/new` is still in flight falsely emitted `"Loading session history…"` and on a
+      // lazy new session eagerly triggered `session/new` from a read-only `GET /message`.
       const isSessionReady = () => this.isSessionReady(record.session.id) && record.acpSessionId !== undefined;
-      // ★ Not `record.acpSessionId && …`: an unbound record (a failed restore) is exactly the
-      // case that must try again on the next read. `isSessionReady` already requires a binding.
-      if (!isSessionReady()) {
+      if (this.hasHistoryToLoad(record) && !isSessionReady()) {
         // ★ Serialize transcript loads (single-flight), never answer 200 [] while
         // another tab is loading.
         //
@@ -6636,6 +6641,20 @@ export class BridgeServer {
     return this.agents.has(sessionId) && !this.pendingAgents.has(sessionId);
   }
 
+  private hasHistoryToLoad(record: SessionRecord): boolean {
+    if (this.creatingSessions.has(record.session.id)) return false;
+    if (record.acpSessionId !== undefined) return true;
+    if (record.loadFailed === true) {
+      return this.sessionMap.acpIdFor(record.session.id) !== undefined;
+    }
+    const resumeRecordKey = this.options.resumeVisibleSessionId ?? this.options.resumeSession;
+    return (
+      this.options.resumeSession !== undefined &&
+      resumeRecordKey !== undefined &&
+      record.session.id === resumeRecordKey
+    );
+  }
+
   private isForegroundSession(sessionId: string): boolean {
     if (this.foregroundSessionId !== undefined) return sessionId === this.foregroundSessionId;
     return sessionId === this.lastViewedSessionId && this.startupViewedIds.size <= 1;
@@ -7466,62 +7485,67 @@ export class BridgeServer {
     // window open forever they were another session's whole replay (what the host measured). The
     // window is opened here and closed in the `finally`, and the binding is assigned in the same
     // synchronous run, so the ownership test becomes exact the moment the id is known.
-    record.bindingNewSession = true;
-    let session: Awaited<ReturnType<AcpClient['newSession']>>;
+    this.creatingSessions.add(record.session.id);
     try {
-      session = await agent.newSession(record.directory ?? this.options.directory);
-      // ★ The session may have been deleted while `session/new` was in flight. Creating it anyway
-      // would leave an ACP session nobody can reach and keep the pooled client alive for a record
-      // that no longer exists, so release it here and let the caller see a failure it can ignore.
-      if (this.deletedSessions.has(record.session.id)) {
-        agent.takeEarlyUpdates(session.sessionId);
-        await this.abortIfDeleted(record, agent, session.sessionId);
+      record.bindingNewSession = true;
+      let session: Awaited<ReturnType<AcpClient['newSession']>>;
+      try {
+        session = await agent.newSession(record.directory ?? this.options.directory);
+        // ★ The session may have been deleted while `session/new` was in flight. Creating it anyway
+        // would leave an ACP session nobody can reach and keep the pooled client alive for a record
+        // that no longer exists, so release it here and let the caller see a failure it can ignore.
+        if (this.deletedSessions.has(record.session.id)) {
+          agent.takeEarlyUpdates(session.sessionId);
+          await this.abortIfDeleted(record, agent, session.sessionId);
+        }
+        this.bindAgentSessionId(record, session.sessionId);
+      } finally {
+        record.bindingNewSession = false;
       }
-      this.bindAgentSessionId(record, session.sessionId);
+      const savedSessionMode = this.sessionMap.modeFor(record.session.id) ?? record.pendingMode;
+      const savedSessionModel =
+        this.sessionMap.modelFor(record.session.id) ?? record.pendingModel ?? record.model;
+      this.sessionMap.rememberBoth(
+        record.session.id,
+        session.sessionId,
+        record.directory ?? this.options.directory,
+        // A fresh session's first prompt derives the title before this write runs, so the
+        // pairing carries it (owner's call: the restore must show the real name, not the
+        // directory). `deriveTitle` already wrote it when the pairing existed at prompt time;
+        // this is the case where it did not.
+        record.titleDerived ? record.session.title : undefined,
+        record.agent ?? this.agentBinding(),
+        false,
+        savedSessionMode,
+        savedSessionModel,
+      );
+      this.sessionMap.flush();
+      this.log(`[bridge] session ${record.session.id} -> acp ${session.sessionId} in ${record.directory ?? this.options.directory}`);
+      // Attach here, not only on the first prompt: the agent announces things as it
+      // comes up — `available_commands_update` among them (dsh sends ~45 commands right
+      // after session/new) — and without a listener they were dropped, which is why
+      // GET /api/command answered an empty palette even after the agent had started.
+      // The prompt path's `?? attachTranslator` stays idempotent; the load branch above
+      // keeps its own replay collector and is deliberately not doubled.
+      this.attachTranslator(record, agent);
+      // ★ The agent may speak BEFORE `session/new` answers (dsh announces ~45 slash commands in that
+      // window). AcpClient buffers those frames per id; the binding now exists and the listener is
+      // attached, so re-emit them as ordinary updates and let the one implementation apply them.
+      const early = agent.takeEarlyUpdates(session.sessionId);
+      if (early.length > 0) {
+        this.log(`[bridge] ${early.length} update(s) arrived before session/new answered; applying them now`);
+        const translator = this.translators.get(record.session.id) ?? this.attachTranslator(record, agent);
+        for (const update of early) this.applyAgentUpdate(record, agent, translator, update);
+      }
+      if (agent.configOptionsFor(session.sessionId).length > 0) {
+        this.adoptCatalogModels();
+        this.emitModelUpdated(record);
+      }
+      await this.reconcileSessionConfig(record, agent, session.sessionId);
+      return session.sessionId;
     } finally {
-      record.bindingNewSession = false;
+      this.creatingSessions.delete(record.session.id);
     }
-    const savedSessionMode = this.sessionMap.modeFor(record.session.id) ?? record.pendingMode;
-    const savedSessionModel =
-      this.sessionMap.modelFor(record.session.id) ?? record.pendingModel ?? record.model;
-    this.sessionMap.rememberBoth(
-      record.session.id,
-      session.sessionId,
-      record.directory ?? this.options.directory,
-      // A fresh session's first prompt derives the title before this write runs, so the
-      // pairing carries it (owner's call: the restore must show the real name, not the
-      // directory). `deriveTitle` already wrote it when the pairing existed at prompt time;
-      // this is the case where it did not.
-      record.titleDerived ? record.session.title : undefined,
-      record.agent ?? this.agentBinding(),
-      false,
-      savedSessionMode,
-      savedSessionModel,
-    );
-    this.sessionMap.flush();
-    this.log(`[bridge] session ${record.session.id} -> acp ${session.sessionId} in ${record.directory ?? this.options.directory}`);
-    // Attach here, not only on the first prompt: the agent announces things as it
-    // comes up — `available_commands_update` among them (dsh sends ~45 commands right
-    // after session/new) — and without a listener they were dropped, which is why
-    // GET /api/command answered an empty palette even after the agent had started.
-    // The prompt path's `?? attachTranslator` stays idempotent; the load branch above
-    // keeps its own replay collector and is deliberately not doubled.
-    this.attachTranslator(record, agent);
-    // ★ The agent may speak BEFORE `session/new` answers (dsh announces ~45 slash commands in that
-    // window). AcpClient buffers those frames per id; the binding now exists and the listener is
-    // attached, so re-emit them as ordinary updates and let the one implementation apply them.
-    const early = agent.takeEarlyUpdates(session.sessionId);
-    if (early.length > 0) {
-      this.log(`[bridge] ${early.length} update(s) arrived before session/new answered; applying them now`);
-      const translator = this.translators.get(record.session.id) ?? this.attachTranslator(record, agent);
-      for (const update of early) this.applyAgentUpdate(record, agent, translator, update);
-    }
-    if (agent.configOptionsFor(session.sessionId).length > 0) {
-      this.adoptCatalogModels();
-      this.emitModelUpdated(record);
-    }
-    await this.reconcileSessionConfig(record, agent, session.sessionId);
-    return session.sessionId;
   }
 
   private hasPriorConversation(record: SessionRecord): boolean {
