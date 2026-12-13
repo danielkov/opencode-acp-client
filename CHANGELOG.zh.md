@@ -10,6 +10,11 @@
 
 ## 未发布
 
+- **ACP v2（Preview）作为 v1 的 opt-in 同时支持。** `--acp-v2`（或
+  `OPENCODE_ACP_CLIENT_ACP_V2=1`）协商 v2；v1 仍是默认且保持不变。v2 支持
+  session new/list/resume/delete、prompt 确认 + idle `state_update`、权限、form elicitation、
+  config options 以及核心 transcript/tool/plan update；不支持的 v2 变体会记录日志，不会静默丢弃。
+  见 [docs/ACP-V2.zh.md](docs/ACP-V2.zh.md)。
 - **新 Rust CLI 的 feature-flag 探测返回规范形状。** `GET /api/experimental/flag` 返回
   `{location,data:{full_codemode:false,mcp_apps:false}}`，不再落到未知路由的 `[]`；新 Rust CLI
   不再记录 unhandled route，Code Mode/MCP Apps 在具备 ACP 后端实现前不会被宣告为可用。

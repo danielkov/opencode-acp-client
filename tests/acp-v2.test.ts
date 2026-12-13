@@ -101,6 +101,24 @@ describe('ACP v2 dual stack', () => {
     }
   });
 
+  it('uses the v2 id envelope for session/set_config_option', async () => {
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [FAKE_V2],
+      protocolVersion: 2,
+      promptTimeoutMs: 5000,
+      onLog: () => undefined,
+    });
+    try {
+      await client.initialize();
+      const session = await client.newSession(process.cwd());
+      const options = await client.setConfig(session.sessionId, 'mode', 'plan');
+      expect(options.find((option) => (option.configId ?? option.id) === 'mode')?.currentValue).toBe('plan');
+    } finally {
+      await client.dispose();
+    }
+  });
+
   it('resumes a v2 session with the v2 mcpServers shape', async () => {
     const client = new AcpClient({
       command: process.execPath,

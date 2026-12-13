@@ -46,14 +46,19 @@ describe('ACP v2 through the bridge', () => {
     });
     expect(prompted.status).toBe(200);
 
-    const messages = await (
-      await fetch(`${base}/api/session/${sessionId}/message?limit=20&order=desc`)
-    ).json() as { data: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> };
-    const text = messages.data
-      .flatMap((message) => message.content ?? [])
-      .filter((part) => part.type === 'text')
-      .map((part) => part.text ?? '')
-      .join('');
+    let text = '';
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const messages = (await (
+        await fetch(`${base}/api/session/${sessionId}/message?limit=20&order=desc`)
+      ).json()) as { data: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> };
+      text = messages.data
+        .flatMap((message) => message.content ?? [])
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text ?? '')
+        .join('');
+      if (text.includes('hello from ACP v2')) break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
     expect(text).toContain('hello from ACP v2');
   });
 });

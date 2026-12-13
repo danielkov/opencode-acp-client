@@ -1023,7 +1023,9 @@ export class AcpClient extends EventEmitter<AcpEvents> {
     //   "['p','m']"                     -> accepted, configOptions returned
     const result = await this.request<{ configOptions?: SessionConfigOption[] }>(
       'session/set_config_option',
-      { sessionId, configId, value },
+      this.v2
+        ? { sessionId, configId, type: 'id', value }
+        : { sessionId, configId, value },
     );
     this.applyConfigOptions(sessionId, result?.configOptions);
     return state.configOptions;

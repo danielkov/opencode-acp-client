@@ -44,11 +44,34 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (message.method === 'session/new') {
     const id = session();
-    reply({ sessionId: id, configOptions: [], availableCommands: [] });
+    reply({
+      sessionId: id,
+      configOptions: [{
+        configId: 'mode',
+        name: 'Mode',
+        category: 'mode',
+        type: 'select',
+        currentValue: 'default',
+        options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }],
+      }],
+      availableCommands: [],
+    });
     return;
   }
   if (message.method === 'session/resume') {
     reply({ configOptions: [], availableCommands: [] });
+    return;
+  }
+  if (message.method === 'session/set_config_option') {
+    if (message.params?.type !== 'id') {
+      send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: 'missing v2 id envelope' } });
+      return;
+    }
+    reply({ configOptions: [{
+      configId: 'mode', name: 'Mode', category: 'mode', type: 'select',
+      currentValue: message.params.value,
+      options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }],
+    }] });
     return;
   }
   if (message.method === 'session/list') {
@@ -90,31 +113,35 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       });
       return;
     }
-    update(id, {
-      sessionUpdate: 'agent_message_chunk',
-      messageId: 'msg_agent_1',
-      content: { type: 'text', text: 'hello from ACP v2' },
-    });
-    if (process.env.FAKE_V2_TOOL === '1') {
+    // Let the bridge attach its translator after session/new/config reconciliation, like a real
+    // agent that starts streaming after the prompt response.
+    setTimeout(() => {
       update(id, {
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'tool_1',
-        title: 'echo v2',
-        kind: 'execute',
-        status: 'pending',
-        rawInput: { command: 'echo v2' },
+        sessionUpdate: 'agent_message_chunk',
+        messageId: 'msg_agent_1',
+        content: { type: 'text', text: 'hello from ACP v2' },
       });
-      update(id, {
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'tool_1',
-        title: 'echo v2',
-        kind: 'execute',
-        status: 'completed',
-        rawInput: { command: 'echo v2' },
-        rawOutput: { output: 'v2', exitCode: 0 },
-      });
-    }
-    setTimeout(() => update(id, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' }), 20);
+      if (process.env.FAKE_V2_TOOL === '1') {
+        update(id, {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tool_1',
+          title: 'echo v2',
+          kind: 'execute',
+          status: 'pending',
+          rawInput: { command: 'echo v2' },
+        });
+        update(id, {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tool_1',
+          title: 'echo v2',
+          kind: 'execute',
+          status: 'completed',
+          rawInput: { command: 'echo v2' },
+          rawOutput: { output: 'v2', exitCode: 0 },
+        });
+      }
+      update(id, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' });
+    }, 200);
     return;
   }
   if (message.method === 'session/cancel') return;
