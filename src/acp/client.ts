@@ -299,6 +299,9 @@ export class AcpClient extends EventEmitter<AcpEvents> {
   private conn: ClientConnection | null = null;
   private closed = false;
   private caps: EffectiveCapabilities | null = null;
+  /** True only after an `initialize` response was accepted by this connection. */
+  private initialized = false;
+  private initializePromise: Promise<EffectiveCapabilities> | undefined;
   private agentVersion: string | undefined;
   private pendingRecordedFrames: JsonRpcMessage[] = [];
   private recordFlushed = false;
@@ -428,6 +431,7 @@ export class AcpClient extends EventEmitter<AcpEvents> {
     });
     this.child.on('exit', (code, signal) => {
       this.closed = true;
+      this.initialized = false;
       // ★ A command that is not on PATH must not read as "the agent crashed".
       //
       // Measured on the Windows VM: `qwen --acp` and `dsh --profile acp` were not installed, so
@@ -479,18 +483,33 @@ export class AcpClient extends EventEmitter<AcpEvents> {
    * agent supports, and guessing is how hangs happen.
    */
   async initialize(): Promise<EffectiveCapabilities> {
-    const result = await this.request<InitializeResponse>('initialize', {
-      protocolVersion: this.protocolVersion,
-      // Only what has a path behind it. See CLIENT_CAPABILITIES.
-      clientCapabilities: CLIENT_CAPABILITIES,
-    });
-    this.caps = effectiveCapabilities(result);
-    const info = (result as { agentInfo?: { version?: unknown } }).agentInfo;
-    if (typeof info?.version === 'string') this.agentVersion = info.version;
-    // The header needs the agent's name, which only exists after this response.
-    this.flushRecordedFrames();
-    this.emit('log', `initialized: ${JSON.stringify(this.caps)}`);
-    return this.caps;
+    if (this.initialized) return this.capabilities;
+    if (this.initializePromise) return this.initializePromise;
+    this.initializePromise = (async () => {
+      const result = await this.request<InitializeResponse>('initialize', {
+        protocolVersion: this.protocolVersion,
+        // Only what has a path behind it. See CLIENT_CAPABILITIES.
+        clientCapabilities: CLIENT_CAPABILITIES,
+      });
+      this.caps = effectiveCapabilities(result);
+      this.initialized = true;
+      const info = (result as { agentInfo?: { version?: unknown } }).agentInfo;
+      if (typeof info?.version === 'string') this.agentVersion = info.version;
+      // The header needs the agent's name, which only exists after this response.
+      this.flushRecordedFrames();
+      this.emit('log', `initialized: ${JSON.stringify(this.caps)}`);
+      return this.caps;
+    })();
+    try {
+      return await this.initializePromise;
+    } finally {
+      this.initializePromise = undefined;
+    }
+  }
+
+  /** Whether this connection has completed the ACP handshake. */
+  get isInitialized(): boolean {
+    return this.initialized;
   }
 
   async newSession(cwd: string): Promise<SessionNewResponse> {
@@ -840,6 +859,11 @@ export class AcpClient extends EventEmitter<AcpEvents> {
   }
 
   async prompt(sessionId: string, prompt: ContentBlock[]): Promise<PromptResponse> {
+    // The SDK rejects every request before initialize with "ACP connection must be initialized".
+    // A pooled connection can be shared across tabs after a reload, so a prompt must never
+    // race that connection's handshake: await it here at the protocol boundary, regardless of
+    // what the bridge's cache believed about the client.
+    if (!this.initialized) await this.initialize();
     return this.request<PromptResponse>(
       'session/prompt',
       { sessionId, prompt },
