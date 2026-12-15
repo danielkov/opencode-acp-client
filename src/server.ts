@@ -361,6 +361,8 @@ export class BridgeServer {
    * process is shared.
    */
   private readonly pools = new Map<string, AcpClient>();
+  /** Clients whose pooled `initialize()` has answered successfully. */
+  private readonly initializedAgents = new WeakSet<AcpClient>();
   /**
    * Initialization promise per pooled agent program. The pool is shared by every session of the
    * same agent, and it is inserted BEFORE `initialize()` resolves so two tabs cannot spawn two
@@ -7193,6 +7195,17 @@ export class BridgeServer {
     // load produces had not landed yet. Every caller must await the attempt's promise.
     const inFlight = this.pendingAgents.get(record.session.id);
     if (inFlight) return inFlight;
+    // A cached agent can exist while its pooled connection is still initializing (or its
+    // initialize failed): `/api/command` and `/api/model` attach the first tab's client before
+    // `initialize()` settles, and the prompt path then reads `this.agents` as ready. The SDK
+    // rejects `session/prompt` before initialize with "ACP connection must be initialized",
+    // so wait for the pool's readiness before reusing an uninitialized cached client.
+    const poolKey = `${record.agent?.command ?? this.options.command}\u0000${(record.agent?.args ?? this.options.args ?? []).join('\u0000')}`;
+    const poolReady = this.poolReady.get(poolKey);
+    const cached = this.agents.get(record.session.id);
+    if (cached && poolReady && !this.initializedAgents.has(cached)) {
+      return poolReady.then(() => this.ensureAgent(record, options));
+    }
     const attempt = (async () => {
       let existing = this.agents.get(record.session.id);
       // Whether THIS attempt starts the agent or found one already attached. It decides what
@@ -7269,6 +7282,7 @@ export class BridgeServer {
           this.pools.set(key, created);
           try {
             await ready;
+            this.initializedAgents.add(created);
           } catch (err) {
             this.evictFromPool(created);
             await created.dispose().catch(() => undefined);
