@@ -1600,6 +1600,22 @@ describe('the fallback title from the first message', () => {
     expect(info.data.title).toBe('Named by the agent');
   });
 
+  it('keeps a user rename when the agent later announces a title', async () => {
+    const url = await start('rich-turn', { FAKE_ACP_TITLE: 'Named by the agent' });
+    const session = await createSession(url);
+    await fetch(`${url}/api/session/${session}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'mine' }),
+    });
+    await runTurn(url, session, 'this prompt must not overwrite my title');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const info = (await (await fetch(`${url}/api/session/${session}`)).json()) as {
+      data: { title?: string };
+    };
+    expect(info.data.title).toBe('mine');
+  });
+
   it('lets a user rename win over the fallback', async () => {
     const url = await start('rich-turn');
     const session = await createSession(url);

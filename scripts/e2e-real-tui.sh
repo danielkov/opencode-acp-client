@@ -69,16 +69,10 @@ set -uo pipefail
 
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# The real-agent branches drive the bridge through a login shell so the agent sees the same PATH
-# and provider exports as a human terminal. bash is the portable default; source ~/.bashrc too
-# because a bash *login* shell only reads .bash_profile on some hosts. Set AGENT_SHELL=zsh when
-# the provider environment still lives only in ~/.zshrc.
-AGENT_SHELL="${AGENT_SHELL:-bash}"
-if [ "$AGENT_SHELL" = "bash" ]; then
-  AGENT_SHELL_INIT='source "$HOME/.bashrc" >/dev/null 2>&1 || true; '
-else
-  AGENT_SHELL_INIT=''
-fi
+# The real-agent branches drive the bridge through a bash login shell so the agent sees the same
+# PATH and provider exports as a human terminal. Source ~/.bashrc too because a bash login shell
+# only reads .bash_profile on some hosts; provider exports belong in the bash startup files.
+AGENT_SHELL_INIT='source "$HOME/.bashrc" >/dev/null 2>&1 || true; '
 # ★ Resolve the client from PATH when the home-relative default is absent.
 #
 # `$HOME/.opencode/bin/opencode` is where the official installer puts it, but this script's
@@ -106,6 +100,21 @@ if [ -z "${PORT:-}" ]; then
 fi
 PORT="${PORT:-4811}"
 MODE="${MODE:-history}"
+# ★ A zombie is not alive. On a Linux host whose PID 1 does not reap orphans, `ps -p` succeeds
+# for a defunct process; the TUI modes would then report that a launcher/service "survived" when
+# it had already exited. Read /proc's state on Linux and fall back to ps elsewhere.
+pid_alive() {
+  local pid="${1:-0}"
+  [ -n "$pid" ] && [ "$pid" -gt 0 ] 2>/dev/null || return 1
+  if [ -r "/proc/$pid/stat" ]; then
+    local rest state
+    rest="$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null || true)"
+    state="${rest%% *}"
+    [ -n "$state" ] && [ "$state" != "Z" ] && [ "$state" != "X" ] && return 0
+    return 1
+  fi
+  ps -p "$pid" >/dev/null 2>&1
+}
 # Ignore boolean sentinel values (e.g. AGENT=1) exported by outer tool environments; this
 # script's documented override is AGENT="<command>".
 if [ "${AGENT:-}" = "1" ] || [ "${AGENT:-}" = "true" ] || [ "${AGENT:-}" = "yes" ]; then
@@ -601,7 +610,7 @@ if [ "${ENTRY:-0}" = "1" ]; then
   echo "▸ single-entry TUI in tmux:$CLIENT, workspace $WORK"
   if [ -n "${AGENT:-}" ]; then
     tmux new-session -d -s "$CLIENT" -x 110 -y 34 \
-      "cd $WORK && $AGENT_SHELL -lic '${AGENT_SHELL_INIT}cd $WORK && OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_LOG=$LOG node $REPO/dist/index.js --standalone $WORK -- ${AGENT}'"
+      "cd $WORK && bash -lic '${AGENT_SHELL_INIT}cd $WORK && OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_LOG=$LOG node $REPO/dist/index.js --standalone $WORK -- ${AGENT}'"
   else
     tmux new-session -d -s "$CLIENT" -x 110 -y 34 \
       "cd $WORK && env $FAKE_ENV OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_LOG=$LOG node $REPO/dist/index.js --standalone $WORK -- node $REPO/tests/fake-acp-agent.mjs"
@@ -723,13 +732,13 @@ PYEOF
   SVC_PID="$(python3 -c "import json;print(json.load(open('$SVC_STATE/service.json'))['pid'])" 2>/dev/null || true)"
   env OPENCODE_ACP_CLIENT_STATE="$SVC_STATE" OPENCODE_ACP_CLIENT_SESSION_MAP="$SVC_MAP" \
     node "$REPO/dist/index.js" service stop >/dev/null 2>&1 || true
-  for _ in $(seq 1 20); do ps -p "${SVC_PID:-0}" >/dev/null 2>&1 || break; sleep 0.5; done
-  if ps -p "${SVC_PID:-0}" >/dev/null 2>&1; then
+  for _ in $(seq 1 20); do pid_alive "${SVC_PID:-0}" || break; sleep 0.5; done
+  if pid_alive "${SVC_PID:-0}"; then
     kill -TERM "$SVC_PID" 2>/dev/null || true
     sleep 1
-    ps -p "${SVC_PID:-0}" >/dev/null 2>&1 && kill -KILL "$SVC_PID" 2>/dev/null || true
+    pid_alive "${SVC_PID:-0}" && kill -KILL "$SVC_PID" 2>/dev/null || true
   fi
-  ps -p "${SVC_PID:-0}" >/dev/null 2>&1 \
+  pid_alive "${SVC_PID:-0}" \
     && fail "the service this mode started (pid $SVC_PID) is still running" \
     || ok "the mode's daemon is gone (no orphan left behind)"
   exit "$FAILED"
@@ -793,8 +802,8 @@ if [ "$MODE" = "standalone" ]; then
   save_pane standalone "$(tmux capture-pane -p -t "$CLIENT" 2>/dev/null || true)"
   # Quit the way a person does, then the launcher (and the bridge, and the agent) must be gone.
   tmux send-keys -t "$CLIENT" C-c; sleep 1; tmux send-keys -t "$CLIENT" C-c
-  for _ in $(seq 1 40); do ps -p "$LAUNCHER" >/dev/null 2>&1 || break; sleep 0.5; done
-  ps -p "$LAUNCHER" >/dev/null 2>&1 \
+  for _ in $(seq 1 40); do pid_alive "$LAUNCHER" || break; sleep 0.5; done
+  pid_alive "$LAUNCHER" \
     && fail "the launcher survived the TUI exit, so its private bridge is still alive" \
     || ok "quitting the TUI took the launcher (and its bridge) with it"
   curl -sf -m 2 -o /dev/null "$URL_ST/api/info" \
@@ -817,13 +826,13 @@ if [ "$MODE" = "standalone" ]; then
   RESUME_PID="$(python3 -c "import json;print(json.load(open('$ST_STATE/service.json'))['pid'])" 2>/dev/null || true)"
   env OPENCODE_ACP_CLIENT_STATE="$ST_STATE" OPENCODE_ACP_CLIENT_SESSION_MAP="$ST_MAP" \
     node "$REPO/dist/index.js" service stop >/dev/null 2>&1 || true
-  for _ in $(seq 1 20); do ps -p "${RESUME_PID:-0}" >/dev/null 2>&1 || break; sleep 0.5; done
-  if ps -p "${RESUME_PID:-0}" >/dev/null 2>&1; then
+  for _ in $(seq 1 20); do pid_alive "${RESUME_PID:-0}" || break; sleep 0.5; done
+  if pid_alive "${RESUME_PID:-0}"; then
     kill -TERM "$RESUME_PID" 2>/dev/null || true
     sleep 1
-    ps -p "${RESUME_PID:-0}" >/dev/null 2>&1 && kill -KILL "$RESUME_PID" 2>/dev/null || true
+    pid_alive "${RESUME_PID:-0}" && kill -KILL "$RESUME_PID" 2>/dev/null || true
   fi
-  ps -p "${RESUME_PID:-0}" >/dev/null 2>&1 \
+  pid_alive "${RESUME_PID:-0}" \
     && fail "the resume service (pid $RESUME_PID) is still running after the mode" \
     || ok "the resume service is gone (no orphan left behind)"
   exit "$FAILED"
@@ -835,7 +844,7 @@ echo "▸ bridge in tmux:$BRIDGE (server-only), workspace $WORK"
 # relying on hand-typed keys, whose submission timing is not reproducible.
 if [ -n "${AGENT:-}" ]; then
   tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
-    "cd $REPO && $AGENT_SHELL -lic '${AGENT_SHELL_INIT}cd $REPO && OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- ${AGENT}'"
+    "cd $REPO && bash -lic '${AGENT_SHELL_INIT}cd $REPO && OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- ${AGENT}'"
 else
   tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
     "cd $REPO && $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- node $REPO/tests/fake-acp-agent.mjs"
@@ -2325,7 +2334,7 @@ if [ "$MODE" = "restore-tab" ]; then
   # silently measured the fake agent and its verdict said nothing about the real one.
   if [ -n "${AGENT:-}" ]; then
     tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
-      "cd $REPO && $AGENT_SHELL -lic '${AGENT_SHELL_INIT}cd $REPO && OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG=$LOG node dist/index.js serve --port $PORT $WORK -- ${AGENT}'"
+      "cd $REPO && bash -lic '${AGENT_SHELL_INIT}cd $REPO && OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG=$LOG node dist/index.js serve --port $PORT $WORK -- ${AGENT}'"
   else
     tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
       "cd $REPO && env $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- node $REPO/tests/fake-acp-agent.mjs"
