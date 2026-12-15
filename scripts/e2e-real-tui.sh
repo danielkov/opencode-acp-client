@@ -100,6 +100,21 @@ if [ -z "${PORT:-}" ]; then
 fi
 PORT="${PORT:-4811}"
 MODE="${MODE:-history}"
+# ★ A zombie is not alive. On a Linux host whose PID 1 does not reap orphans, `ps -p` succeeds
+# for a defunct process; the TUI modes would then report that a launcher/service "survived" when
+# it had already exited. Read /proc's state on Linux and fall back to ps elsewhere.
+pid_alive() {
+  local pid="${1:-0}"
+  [ -n "$pid" ] && [ "$pid" -gt 0 ] 2>/dev/null || return 1
+  if [ -r "/proc/$pid/stat" ]; then
+    local rest state
+    rest="$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null || true)"
+    state="${rest%% *}"
+    [ -n "$state" ] && [ "$state" != "Z" ] && [ "$state" != "X" ] && return 0
+    return 1
+  fi
+  ps -p "$pid" >/dev/null 2>&1
+}
 # Ignore boolean sentinel values (e.g. AGENT=1) exported by outer tool environments; this
 # script's documented override is AGENT="<command>".
 if [ "${AGENT:-}" = "1" ] || [ "${AGENT:-}" = "true" ] || [ "${AGENT:-}" = "yes" ]; then
@@ -689,13 +704,13 @@ PYEOF
   SVC_PID="$(python3 -c "import json;print(json.load(open('$SVC_STATE/service.json'))['pid'])" 2>/dev/null || true)"
   env OPENCODE_ACP_CLIENT_STATE="$SVC_STATE" OPENCODE_ACP_CLIENT_SESSION_MAP="$SVC_MAP" \
     node "$REPO/dist/index.js" service stop >/dev/null 2>&1 || true
-  for _ in $(seq 1 20); do ps -p "${SVC_PID:-0}" >/dev/null 2>&1 || break; sleep 0.5; done
-  if ps -p "${SVC_PID:-0}" >/dev/null 2>&1; then
+  for _ in $(seq 1 20); do pid_alive "${SVC_PID:-0}" || break; sleep 0.5; done
+  if pid_alive "${SVC_PID:-0}"; then
     kill -TERM "$SVC_PID" 2>/dev/null || true
     sleep 1
-    ps -p "${SVC_PID:-0}" >/dev/null 2>&1 && kill -KILL "$SVC_PID" 2>/dev/null || true
+    pid_alive "${SVC_PID:-0}" && kill -KILL "$SVC_PID" 2>/dev/null || true
   fi
-  ps -p "${SVC_PID:-0}" >/dev/null 2>&1 \
+  pid_alive "${SVC_PID:-0}" \
     && fail "the service this mode started (pid $SVC_PID) is still running" \
     || ok "the mode's daemon is gone (no orphan left behind)"
   exit "$FAILED"
@@ -759,8 +774,8 @@ if [ "$MODE" = "standalone" ]; then
   save_pane standalone "$(tmux capture-pane -p -t "$CLIENT" 2>/dev/null || true)"
   # Quit the way a person does, then the launcher (and the bridge, and the agent) must be gone.
   tmux send-keys -t "$CLIENT" C-c; sleep 1; tmux send-keys -t "$CLIENT" C-c
-  for _ in $(seq 1 40); do ps -p "$LAUNCHER" >/dev/null 2>&1 || break; sleep 0.5; done
-  ps -p "$LAUNCHER" >/dev/null 2>&1 \
+  for _ in $(seq 1 40); do pid_alive "$LAUNCHER" || break; sleep 0.5; done
+  pid_alive "$LAUNCHER" \
     && fail "the launcher survived the TUI exit, so its private bridge is still alive" \
     || ok "quitting the TUI took the launcher (and its bridge) with it"
   curl -sf -m 2 -o /dev/null "$URL_ST/api/info" \
@@ -783,13 +798,13 @@ if [ "$MODE" = "standalone" ]; then
   RESUME_PID="$(python3 -c "import json;print(json.load(open('$ST_STATE/service.json'))['pid'])" 2>/dev/null || true)"
   env OPENCODE_ACP_CLIENT_STATE="$ST_STATE" OPENCODE_ACP_CLIENT_SESSION_MAP="$ST_MAP" \
     node "$REPO/dist/index.js" service stop >/dev/null 2>&1 || true
-  for _ in $(seq 1 20); do ps -p "${RESUME_PID:-0}" >/dev/null 2>&1 || break; sleep 0.5; done
-  if ps -p "${RESUME_PID:-0}" >/dev/null 2>&1; then
+  for _ in $(seq 1 20); do pid_alive "${RESUME_PID:-0}" || break; sleep 0.5; done
+  if pid_alive "${RESUME_PID:-0}"; then
     kill -TERM "$RESUME_PID" 2>/dev/null || true
     sleep 1
-    ps -p "${RESUME_PID:-0}" >/dev/null 2>&1 && kill -KILL "$RESUME_PID" 2>/dev/null || true
+    pid_alive "${RESUME_PID:-0}" && kill -KILL "$RESUME_PID" 2>/dev/null || true
   fi
-  ps -p "${RESUME_PID:-0}" >/dev/null 2>&1 \
+  pid_alive "${RESUME_PID:-0}" \
     && fail "the resume service (pid $RESUME_PID) is still running after the mode" \
     || ok "the resume service is gone (no orphan left behind)"
   exit "$FAILED"
