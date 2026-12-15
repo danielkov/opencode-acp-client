@@ -157,6 +157,11 @@ npm publish --registry https://registry.npmjs.org \
 
 # 4. 推代码和 tag（--follow-tags 只推 annotated tag）
 git push --follow-tags
+
+# 5. 创建 GitHub Release 页面。预发布版加 --prerelease；tag 已存在时 target 写 main
+#    （把 tag 的 SHA 传给 target_commitish 会被 GitHub 拒绝）。
+gh release create v<version> --target main \
+  --title "v<version> — ..." --notes-file /tmp/release-notes.md --prerelease
 ```
 
 **npm 那边有几点是必须的**：

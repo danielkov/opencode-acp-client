@@ -178,6 +178,11 @@ npm publish --registry https://registry.npmjs.org \
 
 # 4. push the commit and the tag (--follow-tags pushes annotated tags only)
 git push --follow-tags
+
+# 5. create the GitHub Release page. Prereleases use --prerelease; target main because
+#    the tag already exists (passing its SHA as target_commitish is rejected by GitHub).
+gh release create v<version> --target main \
+  --title "v<version> — ..." --notes-file /tmp/release-notes.md --prerelease
 ```
 
 **What npm requires, and what bites**:
