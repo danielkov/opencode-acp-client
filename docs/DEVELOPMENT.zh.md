@@ -171,8 +171,9 @@ gh release create v<version> --target main \
   普通 token 能通过 `whoami`，但发布会被拒 —— 两者不是一回事。
 - 发布后会先出现一个 `0.0.0-stage` 占位版本（npm 的暂存发布），约 **2 分钟**后自动变成真正的版本。
   这期间 `npm view <pkg> version` 看到占位版本不是故障。
-- 预发布版用 `npm publish --tag next`，这样它**不会**抢走 `latest`；
-  否则别人一个 `npm install -g <pkg>` 就会装到测试版。
+- 预发布版先按 `npm publish --tag next` 发布。如果这个预发布版就是当前推荐的版本线（例如
+  `0.4.0-rc.0`），再显式提升：`npm dist-tag add <pkg>@<version> latest`，并在 GitHub Release
+  notes 里说明；否则 `latest` 留在上一个稳定版本，`npm install -g <pkg>` 会装到旧版本。
 
 **验证发版成功**（三处都指向同一个版本）：
 
