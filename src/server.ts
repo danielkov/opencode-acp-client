@@ -813,6 +813,14 @@ export class BridgeServer {
           override = `${current.pathname}${current.search}`;
         }
       }
+      // Proxying `/api/vcs` reads the helper's cached VCS state. A branch change made externally
+      // (a `git checkout` in a terminal) does not invalidate that cache on its own; the helper's
+      // file watcher normally notices `.git/HEAD`, but background helpers disable it, so force a
+      // refresh before answering a VCS read. The refresh is fire-and-forget: making it await
+      // would hang every VCS request when the helper's provider reload waits on a watcher.
+      if (path === '/api/vcs' || path.startsWith('/api/vcs/')) {
+        void this.refreshHelperVcs(helper);
+      }
       await this.proxyLocal(req, res, helper, override);
       return;
     }
@@ -2193,6 +2201,23 @@ export class BridgeServer {
       this.resolvedWebProxy = resolved ?? null;
     }
     return this.resolvedWebProxy === null ? undefined : (this.resolvedWebProxy ?? this.options.webProxy);
+  }
+
+  /** Force the helper to re-read VCS state before a proxied VCS route answers. */
+  private async refreshHelperVcs(helper: string): Promise<void> {
+    const target = new URL('/api/vcs', helper);
+    const authorization = BridgeServer.helperAuthorization(target);
+    target.username = '';
+    target.password = '';
+    try {
+      const response = await fetch(target, {
+        headers: authorization ? { authorization } : undefined,
+        signal: AbortSignal.timeout(3000),
+      });
+      await response.arrayBuffer().catch(() => undefined);
+    } catch {
+      /* the helper may be gone; the proxied route will report that honestly */
+    }
   }
 
   /** Basic auth for a helper URL that carries credentials (`http://opencode:…@host:port`). */

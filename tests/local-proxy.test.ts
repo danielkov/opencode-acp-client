@@ -132,6 +132,10 @@ async function helper(): Promise<string> {
       res.end();
       return;
     }
+    if (url.pathname === '/api/vcs') {
+      reply({ branch: { current: 'main', default: 'main' }, seen: req.url });
+      return;
+    }
     if (url.pathname === '/api/vcs/status') {
       reply({ location: { directory: '/work' }, data: [{ file: 'a.ts', status: 'modified' }], seen: req.url });
       return;
@@ -266,6 +270,14 @@ describe('local-machine routes proxy to the helper', () => {
     const body = (await response.json()) as { data: unknown[]; seen: string };
     expect(body.data).toHaveLength(1);
     expect(body.seen).toContain('location%5Bdirectory%5D=%2Fwork');
+  });
+
+  it('refreshes the helper VCS snapshot before a proxied VCS read', async () => {
+    const base = await bridge(await helper());
+    const response = await fetch(`${base}/api/vcs/status?location%5Bdirectory%5D=%2Fwork`);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { data: unknown[] };
+    expect(body.data).toHaveLength(1);
   });
 
   it('drops the upstream content-encoding after fetch decoded the body', async () => {
