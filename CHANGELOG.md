@@ -131,6 +131,128 @@ the helper. Normal service/TUI stay native.
   `✓ tool` rows even though their titles arrived later. The fallback now re-infers on later frames;
   a real name stays fixed.
 
+## v0.4.0-rc.0 — 2026-12-15
+
+- **The new Rust CLI's feature-flag probe gets the spec shape.** `GET /api/experimental/flag`
+  answers `{location,data:{full_codemode:false,mcp_apps:false}}` instead of the unknown-route
+  `[]`; the new CLI no longer logs an unhandled route, and Code Mode/MCP Apps are not advertised
+  until an ACP-backed implementation exists.
+- **Mode/model switches confirm at switch time, and queued prompts survive cancel.** A paired
+  `POST /agent` + `POST /model` on an existing session now asks Keep/Switch before running the next
+  prompt. Keep, Esc and `/interrupt` preserve the agent's model and turn baseline, reconcile the
+  TUI/Web picker, and keep an already-delivered queued prompt in the inbox with an explicit notice
+  instead of silently dropping it. Mid-turn switches go to capable agents immediately; a rejection
+  emits the two-step `session.agent.selected` reconciliation and defers the requested mode until
+  turn end. `standardModes` also survives config/model updates for agents that advertise both mode
+  surfaces. (PR #39)
+- **Brand-new sessions no longer flash “Loading session history…” or eagerly spawn.** `GET
+  /api/session/:id/message` on a session whose `session/new`/config reconcile is still in flight
+  now returns `200 []` without a synthetic loading notice, and a read-only read of a lazy new
+  session no longer creates an ACP session. Failed restores and `--resume` records still load as
+  before. Regression coverage: `tests/startup-storm.test.ts`. (PR #40)
+- **`service stop` no longer mistakes a Linux zombie for a live service.** On a container whose
+  PID 1 does not reap orphans (measured on the 5090 host), the service was already dead and its
+  registration gone, but `kill(pid, 0)` still answered "exists"; `isAlive` now reads the process
+  state from `/proc` and treats `Z` as gone.
+- **“Add project” remembers a directory with no session.** The web UI registers a directory through
+  `GET /api/location` and then refreshes `/api/project`; the latter only knew directories from
+  sessions/map rows, so a newly opened empty project never appeared in the sidebar. Directories
+  resolved by `/api/location` are now stored per agent under the session map's `projects/` directory
+  and included (and persisted across restarts) in `/api/project`.
+- **Helper state is keyed by owner.** A service helper now lives in
+  `<state>/opencode/service/{state,data,cache}` and a standalone `serve`/`--standalone` helper in
+  `<state>/opencode/standalone-<pid>/{state,data,cache}`. They no longer share `opencode.db`, auth,
+  locks or caches with each other (config remains shared unless the sandbox config root is set).
+- **`--web-proxy` is removed from the CLI.** `serve`/`--standalone` start their own helper, and a
+  service bridge asks the service; the internal `BridgeServer.webProxy` option stays for unit
+  fixtures. `scripts/e2e-web.mjs` now exercises the normal automatic-helper path instead of injecting
+  an external server (16 checks, still covering page/API/auth/fs). `--web-password` remains an
+  internal/advanced parameter.
+- **`--completions <bash|zsh|fish|powershell|sh|pwsh>` is implemented.** It prints a static script
+  for this CLI's own command surface (service actions/settings, session list, pair, serve, upgrade,
+  and the `--completions` values), registers both `oc-acp-client` and `opencode-acp-client`, and
+  exits without an agent. The shell names mirror opencode; the command data is ours because
+  opencode's generated script advertises commands this product refuses. `--wizard` remains
+  opencode's own tool and is still refused.
+- **A restarted service no longer tells the selected tab it cannot restore.** The agent pool was
+  visible before `initialize()` resolved, so a second tab reconnecting at the same time saw the
+  default `loadSession: false` and printed “Cannot restore: this agent does not support reopening
+  an existing session”, while the first tab loaded the same session milliseconds later. Tabs now
+  wait for the pooled client's initialization before deciding. Regression test:
+  `tests/pooled-agent-init.test.ts`.
+- **The local helper starts once and its responses are decoded once.** Concurrent first fs/list
+  requests share one helper start; a foreground `serve`/`--standalone` warms it at startup and
+  never borrows a background service's helper; the proxy drops the upstream `content-encoding`
+  after Node decoded the body. This fixes the TUI's `/cd` directory completion ("Could not search
+  directories") and the direct-client `incorrect header check` on gzip/br responses.
+- **File read/list/find are helper-only.** The native implementations and the fallback are gone:
+  `serve`/`--standalone` start a local helper on demand, the service uses its own, and if no helper
+  is available the bridge answers 503 with the reason instead of switching implementations. The
+  spec-conformance probe list drops the two bridge-owned fs/read probes (57 probes now).
+- **File read/list/find now use the helper's implementation.** The service starts the helper eagerly
+  (in parallel with the TUI/agent, ~150 MB extra) and proxies `fs/read`, `fs/list` and `fs/find` to
+  it, so TUI/desktop/web share one reference filesystem implementation. `serve`/`--standalone`, or a
+  helper that fails to start, fall back to the native routes.
+- **Sandbox config/plugin management is proxied to the helper.** With
+  `OPENCODE_ACP_CLIENT_HELPER_CONFIG` set (the desktop sandbox), `GET /api/config` returns the
+  sandbox document with the ACP model (not opencode's), `PATCH /api/experimental/config` writes it,
+  plugin list/check/gui/update, MCP (list/resource/connect/app), reference search and websearch go to
+the helper. Normal service/TUI stay native.
+- **`oc-acp-client desktop`** launches a **sandbox** desktop; the upstream app keeps its own
+  profile and double-click. The sandbox uses upstream's `OPENCODE_DESKTOP_TEST_ROOT` (userData + XDG
+  roots), with the web-UI helper on the same config and its own state/data. Experimental; see
+  DESKTOP.md.
+
+- **A reachable bridge can be used from a browser page again.** The CORS **preflight** was answered
+  `401` before the password check, so a page on another origin could never make an authenticated
+  call — a browser does not send `Authorization` on `OPTIONS`. Measured with the desktop's
+  add-server dialog against a password-protected bridge: the preflight got `401` with no CORS
+  headers, the browser refused the `GET /api/info` that followed, and the dialog reported a
+  connection failure with the correct password. The preflight is now answered before the gate
+  (it performs no action); the request it authorises still needs the password.
+- **`scripts/e2e-desktop.mjs` authenticates.** It binds a non-loopback address on purpose (the
+  project picker is only the in-app dialog for a remote server), which puts the bridge under its
+  password rule — and the script then failed at its own first `POST /api/session` with `401`. It now
+  starts the bridge with a known password, types it into the add-server dialog and signs its own
+  probes. Verified with the password rule ON: the conversation path and `MODE=permission` both
+  pass (the remaining flake is the walk's exit from Settings, recorded in KNOWN-ISSUES).
+- **A reloaded transcript keeps what a turn cost.** `cost`/`tokens` were only ever on
+  `session.step.ended`, so a client that reconnected (or reopened the conversation) had no
+  `message.tokens` and the context meter showed nothing. They are written onto the assistant row
+  when a step ends — both fields the published `Session.Message.Assistant` already declares.
+- **The settings reads the web/desktop panels call are served**: `GET /api/provider/:id`,
+  `GET /api/permission/saved` (empty; edits answer the spec's `PermissionSavedNotFoundError`),
+  `GET /api/credential` (empty; remove answers the spec's declared `InvalidRequestError`),
+  `GET /api/websearch/provider` (empty), the bytes of a skill's sibling file through
+  `GET /api/experimental/skill/:id/file/*`, `GET /api/session/:id/context` (the active context,
+  oldest first) and `GET /api/session/:id/permission/:requestID`. All seven are covered by
+  `tests/routes.test.ts` and by the spec probes (69 probes, 45 pass / 24 note / 0 fail).
+
+- **`service` refuses words it cannot honour.** `service status -- dsh` used to answer
+  `stopped` and exit 0 (the agent was parsed and never looked at); lifecycle actions now refuse
+  `-- <agent>`, extra words and unrelated flags, and `service set` takes exactly one value instead of
+  joining extra words into it.
+- **The `service` configuration commands are opencode's own code now.** `service get | set | unset`
+  run the handlers from a pinned upstream checkout (fetched by tag + sha256 at build time; no upstream
+  source is committed), so validation, output, `set env` positionals, password redaction and the
+  stop-before-write rule are upstream's. `disabled` is honoured, `port` is the service's own port,
+  and the config lives at `<state>/config/service.json` (the old file is migrated once; our
+  `ports`/`remote` extensions move to `service-extras.json`).
+- **The supervisor is opencode's `@opencode/client` `Service`**: `ensure`/`discover`/`stop`
+  (registration, contender, version mismatch, SIGTERM→SIGKILL on POSIX) come from the published
+  package; our service answers its `/api/info` probe, and the Windows stop keeps our `taskkill /T`
+  because a detached Windows process never runs the shutdown handler.
+- **A service restart restores its agents itself.** The recorded endpoint files survive a shutdown
+  and the service re-attaches each bridge on its recorded port, so a `service restart` — and the
+  automatic version-change restart — keeps a TUI on screen reconnecting without the CLI re-requesting
+  the agents.
+
+- **A tool whose first frame carried no name is no longer stuck as `tool`.** The name was frozen at
+  first sighting (so a later title cannot rename a shell card); the fallback `"tool"` was frozen too,
+  which left 20 background `job_output` calls in one long metabase session drawn as generic
+  `✓ tool` rows even though their titles arrived later. The fallback now re-infers on later frames;
+  a real name stays fixed.
+
 ## v0.4.0-alpha.0 — 2026-12-09
 
 > **First published alpha of the resident bridge.** The change is large — one resident service, one
@@ -374,7 +496,6 @@ switch, and a restart (PR #11, by [@poppyer9](https://github.com/poppyer9)).
 - the README names the **eleven agents** this repository has actually driven, each linked to its
   own home page
 - `docs/AGENT-CAPABILITIES.md` covers all eleven, each with the detail that cost time to learn
-- `docs/ROADMAP.md` records ACP's **HTTP transport** as deliberately not supported, with the reasons
 
 ### Known limits
 

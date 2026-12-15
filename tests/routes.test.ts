@@ -151,6 +151,18 @@ describe('the surface the client boots against', () => {
     }
   });
 
+  it('answers the Rust CLI feature-flag probe with the spec envelope', async () => {
+    const url = await start();
+    const response = await fetch(`${url}/api/experimental/flag?location%5Bdirectory%5D=%2Ftmp`);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      location: { directory: string };
+      data: Record<string, boolean>;
+    };
+    expect(body.location).toEqual({ directory: '/tmp' });
+    expect(body.data).toEqual({ full_codemode: false, mcp_apps: false });
+  });
+
   it('names helper-only features as unsupported instead of silently answering []', async () => {
     const url = await start();
     for (const route of [

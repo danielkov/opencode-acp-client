@@ -177,6 +177,11 @@ npm publish --registry https://registry.npmjs.org \
 
 # 4. push the commit and the tag (--follow-tags pushes annotated tags only)
 git push --follow-tags
+
+# 5. create the GitHub Release page. Prereleases use --prerelease; target main because
+#    the tag already exists (passing its SHA as target_commitish is rejected by GitHub).
+gh release create v<version> --target main \
+  --title "v<version> — ..." --notes-file /tmp/release-notes.md --prerelease
 ```
 
 **What npm requires, and what bites**:
@@ -186,8 +191,11 @@ git push --follow-tags
   A plain token passes `whoami` and is still refused at publish — the two are not the same test.
 - Right after publishing, `npm view <pkg> version` shows a `0.0.0-stage` placeholder. That is npm's
   staged publishing; it becomes the real version after about **two minutes**. Not a failure.
-- Publish prereleases with `npm publish --tag next` so they do **not** take over `latest`; otherwise
-  a plain `npm install -g <pkg>` hands people the test build.
+- Publish prereleases with `npm publish --tag next` first. If that prerelease is the current
+  recommended channel (as with `0.4.0-rc.0`), explicitly promote it:
+  `npm dist-tag add <pkg>@<version> latest`, and say so in the GitHub release notes; otherwise
+  `latest` stays on the previous stable line and a plain `npm install -g <pkg>` hands people the
+  old build.
 
 **Verify the release** (all three should name the same version):
 

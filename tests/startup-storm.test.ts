@@ -678,4 +678,79 @@ describe('startup multi-tab load storm hygiene', () => {
       }
     });
   });
+
+  it('does not emit Loading session history or eagerly spawn on GET /message for a brand-new session', async () => {
+    await withTempSessionMap('oac-storm-new-session-', 0, {}, async (dir) => {
+      const logs: string[] = [];
+      const server = new BridgeServer({
+        command: process.execPath,
+        args: [FAKE_AGENT],
+        directory: dir,
+        port: 0,
+        env: {
+          FAKE_ACP_MODELS: '1',
+          FAKE_ACP_MODES: '1',
+          FAKE_ACP_DELAY_SESSION_NEW_MS: '350',
+        },
+        onLog: (line) => logs.push(line),
+      });
+      servers.push(server);
+      const { host, port } = await server.listen();
+      const base = `http://${host}:${port}`;
+
+      // Warm the pooled agent connection so `POST /api/session` logs `reusing the ... connection`
+      // right before awaiting `session/new` (matching the real-TUI multi-session flow).
+      const warmup = await fetch(`${base}/api/session`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'ses_new_warmup', agent: 'auto' }),
+      });
+      expect(warmup.status).toBe(200);
+
+      const stream = subscribe(base);
+      await stream.ready;
+      try {
+        // 1) Reproduces real TUI creation flow: POST /api/session with client-generated id + agent
+        //    awaits session/new (>150ms), while TUI immediately fetches /terminal and /message?limit=200.
+        const createReq = fetch(`${base}/api/session`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: 'ses_new_slow', agent: 'auto' }),
+        });
+        await waitForLog(logs, 'reusing the');
+        await waitForLog(logs, 'for ses_new_slow');
+
+        expect((await fetch(`${base}/api/experimental/session/ses_new_slow/terminal`)).status).toBe(200);
+        const msgRes = await fetch(`${base}/api/session/ses_new_slow/message?limit=200&order=desc`);
+        expect(msgRes.status).toBe(200);
+        const msgBody = (await msgRes.json()) as { data: unknown[] };
+        expect(msgBody.data).toEqual([]);
+
+        expect((await createReq).status).toBe(200);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(syntheticEventsFor(stream.events, 'ses_new_slow')).toHaveLength(0);
+
+        // 2) Brand-new session created without an agent: GET /message must return [] without
+        //    emitting a loading notice or eagerly creating an ACP session.
+        const createLazy = await fetch(`${base}/api/session`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: 'ses_new_lazy' }),
+        });
+        expect(createLazy.status).toBe(200);
+        expect((await fetch(`${base}/api/experimental/session/ses_new_lazy/terminal`)).status).toBe(200);
+        const lazyMsgRes = await fetch(`${base}/api/session/ses_new_lazy/message?limit=200&order=desc`);
+        expect(lazyMsgRes.status).toBe(200);
+        expect(((await lazyMsgRes.json()) as { data: unknown[] }).data).toEqual([]);
+
+        const lazyInfo = (await (await fetch(`${base}/api/session/ses_new_lazy`)).json()) as {
+          data: { acpSessionId?: string };
+        };
+        expect(lazyInfo.data.acpSessionId).toBeUndefined();
+        expect(syntheticEventsFor(stream.events, 'ses_new_lazy')).toHaveLength(0);
+      } finally {
+        stream.close();
+      }
+    });
+  });
 });

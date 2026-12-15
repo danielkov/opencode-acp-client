@@ -104,6 +104,103 @@
   日志）因此一直显示成通用的 `✓ tool`，尽管后面的帧已经带了 title。现在兜底名会在后续帧继续推断；真正的
   名字仍然锁定。
 
+## v0.4.0-rc.0 — 2026-12-15
+
+- **新 Rust CLI 的 feature-flag 探测返回规范形状。** `GET /api/experimental/flag` 返回
+  `{location,data:{full_codemode:false,mcp_apps:false}}`，不再落到未知路由的 `[]`；新 Rust CLI
+  不再记录 unhandled route，Code Mode/MCP Apps 在具备 ACP 后端实现前不会被宣告为可用。
+- **模式/模型切换改为切换时确认，排队 prompt 在取消后保留。** 已有会话上成对的
+  `POST /agent` + `POST /model` 现在会在下一条 prompt 运行前询问 Keep/Switch。Keep、Esc 和
+  `/interrupt` 会保留 agent 的模型与 turn baseline、校正 TUI/Web 选择器，并把已经交付中的排队
+  prompt 留在 inbox 并给出明确 notice，而不是静默丢弃。mid-turn 切换会立即发给支持的 agent；
+  被拒绝时通过两步 `session.agent.selected` 校正 footer，并把目标模式延迟到 turn 结束。
+  同时，同时暴露两种 mode 面的 agent 在 config/model 更新后仍保留 `standardModes`。（PR #39）
+- **新会话不再闪现“Loading session history…”或提前 spawn。** 当 `session/new`/config reconcile
+  仍在进行时，`GET /api/session/:id/message` 返回 `200 []`，不再发 synthetic loading notice；
+  对 lazy 新会话的只读读取也不会提前创建 ACP session。失败的恢复和 `--resume` 记录仍按原路径
+  加载。回归测试：`tests/startup-storm.test.ts`。（PR #40）
+- **`service stop` 不再把 Linux 僵尸进程当成活着的服务。** 在 PID 1 不回收孤儿的容器上
+  （在 5090 机器上实测），服务其实已死、注册也已删除，但 `kill(pid, 0)` 仍回答“存在”；
+  `isAlive` 现在读 `/proc` 的进程状态，把 `Z` 当作已退出。
+- **“添加项目”会记住没有会话的目录。** web UI 先通过 `GET /api/location` 注册目录，再刷新
+  `/api/project`；后者之前只认识 session/map 里的目录，所以新打开的空项目不会出现在侧栏。现在
+  `/api/location` 解析到的目录会按 agent 存到 session map 旁的 `projects/`，并在 `/api/project`
+  中返回，重启后仍然存在。
+- **helper 状态按所有者分目录。** service helper 使用
+  `<state>/opencode/service/{state,data,cache}`；`serve`/`--standalone` helper 使用
+  `<state>/opencode/standalone-<pid>/{state,data,cache}`。两者不再共享 `opencode.db`、认证、锁或
+  缓存（config 仍共享，除非设置了 sandbox config root）。
+- **`--web-proxy` 从 CLI 移除。** `serve`/`--standalone` 自己启动 helper，service bridge 向 service
+  要；内部的 `BridgeServer.webProxy` 选项保留给单测注入。`scripts/e2e-web.mjs` 改为走正常的自动 helper
+  路径（16 项检查，仍覆盖页面/API/认证/fs）。`--web-password` 保留为内部/高级参数。
+- **实现 `--completions <bash|zsh|fish|powershell|sh|pwsh>`。** 打印本 CLI 自己的静态补全脚本
+  （service 动作/配置项、session list、pair、serve、upgrade 及 `--completions` 取值），同时注册
+  `oc-acp-client` 和 `opencode-acp-client`，无需 agent 即可退出。shell 名称与 opencode 对齐；
+  命令数据是本产品的，因为 opencode 的脚本会补全我们拒绝的命令。`--wizard` 仍按 opencode 自己的
+  工具拒绝。
+- **service 重启后，选中的 tab 不再被误报无法恢复。** agent 池在 `initialize()` 完成前就可见，
+  两个 tab 同时重连时，第二个 tab 读到默认的 `loadSession: false`，显示“Cannot restore: this agent
+  does not support reopening an existing session”，而第一个 tab 几毫秒后加载了同一个会话。现在 tab
+  会先等待池中 client 初始化完成再判断。回归测试：`tests/pooled-agent-init.test.ts`。
+- **本地 helper 只启动一次，响应只解码一次。** 并发的首次 fs/list 共享同一个 helper 启动；
+  `serve`/`--standalone` 在启动时预热自己的 helper，不再借用后台 service 的 helper；代理在
+  Node 解码后丢弃上游 `content-encoding`。这修复了 TUI `/cd` 目录补全的
+  “Could not search directories” 和客户端直连 gzip/br 响应时的 `incorrect header check`。
+- **文件 read/list/find 只走 helper。** native 实现和回退都删除了：`serve`/`--standalone` 按需启动
+  本地 helper，service 用它自己的；helper 不可用时桥返回 503 并说明原因，不再切换实现。规范探针
+  列表去掉两个由桥自己实现的 fs/read 探针（现在 57 个）。
+- **文件 read/list/find 改用 helper 的实现。** service 会主动预热 helper（与 TUI/agent 并行，
+  多约 150MB），把 `fs/read`、`fs/list`、`fs/find` 代理过去，让 TUI/desktop/web 共用同一份参考
+  实现；`serve`/`--standalone` 或 helper 起不来时回退 native。
+- **sandbox 的 config/plugin 管理代理到 helper。** 设置 `OPENCODE_ACP_CLIENT_HELPER_CONFIG`
+  （desktop sandbox）时，`GET /api/config` 返回 sandbox document 并把 model 换成 ACP 的（不是
+  opencode 的），`PATCH /api/experimental/config` 写 sandbox config，插件 list/check/gui/update、MCP（list/resource/connect/app）、reference 搜索和 websearch 走
+  helper；正常 service/TUI 保持 native。
+- **`oc-acp-client desktop`**：从本 CLI 启动已安装的 desktop。默认使用用户真实的 desktop
+  profile（server 添加一次后，双击图标也能用）；`--root <dir>` 通过上游
+  `OPENCODE_DESKTOP_TEST_ROOT` 使用隔离 profile，web-UI helper 共用同一份 config、state/data
+  分开。实验性，见 DESKTOP.md。
+
+- **可被外部访问的桥，浏览器页面又能用了。** CORS **预检**在密码检查之前被答成 `401`，于是另一个 origin
+  上的页面永远发不出带认证的请求 —— 浏览器不会在 `OPTIONS` 上带 `Authorization`。实测：密码正确的桥 +
+  desktop 的"添加服务器"对话框，预检拿到 `401` 且没有 CORS 头，浏览器拒绝随后的 `GET /api/info`，对话框
+  报连接失败。现在预检在闸门之前回答（它不执行任何动作）；它放行的那个请求仍然要自己过密码。
+- **`scripts/e2e-desktop.mjs` 会认证了。** 它有意绑非回环地址（只有"远程"服务器才会用页内项目选择器），
+  这会让桥处在密码规则之下 —— 脚本于是卡在自己第一条 `POST /api/session` 的 `401` 上。现在它自己给桥
+  设密码、把它填进"添加服务器"对话框，并给自己的探针签名。密码规则打开时，对话路径与
+  `MODE=permission` 均通过（剩下的不稳定是走位没离开设置页，记在 KNOWN-ISSUES）。
+- **重载后的记录保住"这一轮花了多少"。** `cost`/`tokens` 原先只在 `session.step.ended` 上，重连或重新
+  打开对话的客户端拿不到 `message.tokens`，上下文计量因此什么都不显示。现在一轮结束时写进 assistant 行
+  —— 这两个字段已发布的 `Session.Message.Assistant` 本来就声明了。
+- **web/desktop 面板会读的设置面已提供**：`GET /api/provider/:id`、
+  `GET /api/permission/saved`（空；写操作回规范的 `PermissionSavedNotFoundError`）、
+  `GET /api/credential`（空；remove 回规范声明的 `InvalidRequestError`）、
+  `GET /api/websearch/provider`（空）、`GET /api/experimental/skill/:id/file/*` 的技能同目录文件字节、
+  `GET /api/session/:id/context`（活动上下文，旧到新）与
+  `GET /api/session/:id/permission/:requestID`。七条都有 `tests/routes.test.ts` 覆盖与规范探针
+  （69 探针，45 通过 / 24 备注 / 0 失败）。
+
+- **`service` 拒绝它无法执行的词。** `service status -- dsh` 以前会回答 `stopped` 并退出 0（agent
+  被解析后从未被使用）；生命周期命令现在拒绝 `-- <agent>`、多余单词和不相关 flag，`service set`
+  只接受一个值，不再把多余单词拼进值里。
+- **`service` 配置命令现在就是 opencode 自己的代码。** `service get | set | unset` 运行从钉住的
+  上游 tag（tag + sha256，构建时拉取，源码不进仓库）编译出来的 handler：校验、输出、`set env`
+  位置参数、密码脱敏、写前停服务，都是上游行为。`disabled` 生效，`port` 是 service 自己的端口；
+  配置在 `<state>/config/service.json`（旧文件自动迁移一次；`ports`/`remote` 扩展移到
+  `service-extras.json`）。
+- **supervisor 使用 opencode 的 `@opencode/client` `Service`**：`ensure`/`discover`/`stop`
+  （注册、contender、版本不匹配重启、POSIX 的 SIGTERM→SIGKILL）来自已发布包；我们的 service 应答
+  它的 `/api/info` 探针；Windows 的 stop 保留我们的 `taskkill /T`（detached 的 Windows 进程不会跑
+  shutdown handler）。
+- **service 重启会自己恢复 agent。** 端点记录在 shutdown 后保留，service 启动时按记录端口重新接上
+  每个桥；所以手动 `service restart` 和版本变更触发的自动重启都能让屏幕上的 TUI 自行重连，CLI 不再
+  逐个 requestAgent。
+
+- **首帧没带名字的工具，不再永远显示成 `tool`。** 名字在第一次见到时锁定（避免后续 title 把 shell 卡改名），
+  但兜底名 `"tool"` 也被一起锁死了：一个 metabase 长会话里有 20 个后台 `job_output` 调用（docker/uberjar
+  日志）因此一直显示成通用的 `✓ tool`，尽管后面的帧已经带了 title。现在兜底名会在后续帧继续推断；真正的
+  名字仍然锁定。
+
 ## v0.4.0-alpha.0 — 2026-12-09
 
 > **常驻桥的首个公开发布 alpha。** 改动很大 —— 一个常驻 service、每个 agent 一个桥、关终端会话仍在 ——
@@ -310,7 +407,6 @@ agent：任何发送 PascalCase 参数键（`Path`、`Content`、`Target`、`Rep
 
 - README 列出本仓**真正驱动过的 11 个 agent**，每个都带自己的主页链接
 - `docs/AGENT-CAPABILITIES.zh.md` 覆盖全部 11 个，每个都写了当初花时间才弄明白的细节
-- `docs/ROADMAP.zh.md` 记下 ACP 的 **HTTP transport** 是刻意不支持，并写清了原因
 
 ### 已知限制
 
