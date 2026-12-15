@@ -143,8 +143,8 @@ token、没有配额；releases atom feed 作为兜底。有三个坑值得记�
 - 两个安装脚本都把 `INSTALL_DIR` 硬编码成 `$HOME/.opencode/bin`，所以"天真地装一下"
   会**覆盖开发者自己的二进制**。本脚本改成装进一个临时 npm prefix。
 
-CI 需要：node、pnpm、`tmux` 与 `bash`（真 TUI 验收在登录 shell 里驱动 TUI；`AGENT_SHELL=zsh`
-可恢复旧的 zsh 路径）、`python3` + `jsonschema`（规范检查）。
+CI 需要：node、pnpm、`tmux` 与 `bash`（真 TUI 验收在 bash 登录 shell 里驱动 TUI）、
+`python3` + `jsonschema`（规范检查）。
 `scripts/e2e-real-agent.sh` **故意不在门控里** —— 它需要装好真实 ACP agent，属于偶发
 检查而不是门控。
 

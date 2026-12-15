@@ -69,16 +69,10 @@ set -uo pipefail
 
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# The real-agent branches drive the bridge through a login shell so the agent sees the same PATH
-# and provider exports as a human terminal. bash is the portable default; source ~/.bashrc too
-# because a bash *login* shell only reads .bash_profile on some hosts. Set AGENT_SHELL=zsh when
-# the provider environment still lives only in ~/.zshrc.
-AGENT_SHELL="${AGENT_SHELL:-bash}"
-if [ "$AGENT_SHELL" = "bash" ]; then
-  AGENT_SHELL_INIT='source "$HOME/.bashrc" >/dev/null 2>&1 || true; '
-else
-  AGENT_SHELL_INIT=''
-fi
+# The real-agent branches drive the bridge through a bash login shell so the agent sees the same
+# PATH and provider exports as a human terminal. Source ~/.bashrc too because a bash login shell
+# only reads .bash_profile on some hosts; provider exports belong in the bash startup files.
+AGENT_SHELL_INIT='source "$HOME/.bashrc" >/dev/null 2>&1 || true; '
 # ★ Resolve the client from PATH when the home-relative default is absent.
 #
 # `$HOME/.opencode/bin/opencode` is where the official installer puts it, but this script's
@@ -573,7 +567,7 @@ if [ "${ENTRY:-0}" = "1" ]; then
   echo "▸ single-entry TUI in tmux:$CLIENT, workspace $WORK"
   if [ -n "${AGENT:-}" ]; then
     tmux new-session -d -s "$CLIENT" -x 110 -y 34 \
-      "cd $WORK && $AGENT_SHELL -lic '${AGENT_SHELL_INIT}cd $WORK && OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_LOG=$LOG node $REPO/dist/index.js --standalone $WORK -- ${AGENT}'"
+      "cd $WORK && bash -lic '${AGENT_SHELL_INIT}cd $WORK && OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_LOG=$LOG node $REPO/dist/index.js --standalone $WORK -- ${AGENT}'"
   else
     tmux new-session -d -s "$CLIENT" -x 110 -y 34 \
       "cd $WORK && env $FAKE_ENV OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_BIN=$OC OPENCODE_ACP_CLIENT_LOG=$LOG node $REPO/dist/index.js --standalone $WORK -- node $REPO/tests/fake-acp-agent.mjs"
@@ -807,7 +801,7 @@ echo "▸ bridge in tmux:$BRIDGE (server-only), workspace $WORK"
 # relying on hand-typed keys, whose submission timing is not reproducible.
 if [ -n "${AGENT:-}" ]; then
   tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
-    "cd $REPO && $AGENT_SHELL -lic '${AGENT_SHELL_INIT}cd $REPO && OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- ${AGENT}'"
+    "cd $REPO && bash -lic '${AGENT_SHELL_INIT}cd $REPO && OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- ${AGENT}'"
 else
   tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
     "cd $REPO && $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- node $REPO/tests/fake-acp-agent.mjs"
@@ -2315,7 +2309,7 @@ if [ "$MODE" = "restore-tab" ]; then
   # silently measured the fake agent and its verdict said nothing about the real one.
   if [ -n "${AGENT:-}" ]; then
     tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
-      "cd $REPO && $AGENT_SHELL -lic '${AGENT_SHELL_INIT}cd $REPO && OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG=$LOG node dist/index.js serve --port $PORT $WORK -- ${AGENT}'"
+      "cd $REPO && bash -lic '${AGENT_SHELL_INIT}cd $REPO && OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG=$LOG node dist/index.js serve --port $PORT $WORK -- ${AGENT}'"
   else
     tmux new-session -d -s "$BRIDGE" -x 110 -y 34 \
       "cd $REPO && env $FAKE_ENV OPENCODE_BIN="$OC" OPENCODE_ACP_CLIENT_SESSION_MAP=$WORK/sessions.json OPENCODE_ACP_CLIENT_LOG="$LOG" node dist/index.js serve --port $PORT $WORK -- node $REPO/tests/fake-acp-agent.mjs"
