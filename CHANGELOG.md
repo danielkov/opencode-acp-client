@@ -9,7 +9,7 @@ know what changed.
 ---
 ---
 
-## Unreleased
+## v0.4.0-rc.0 — 2026-12-15
 
 - **The new Rust CLI's feature-flag probe gets the spec shape.** `GET /api/experimental/flag`
   answers `{location,data:{full_codemode:false,mcp_apps:false}}` instead of the unknown-route

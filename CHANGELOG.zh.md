@@ -8,7 +8,7 @@
 ---
 ---
 
-## 未发布
+## v0.4.0-rc.0 — 2026-12-15
 
 - **新 Rust CLI 的 feature-flag 探测返回规范形状。** `GET /api/experimental/flag` 返回
   `{location,data:{full_codemode:false,mcp_apps:false}}`，不再落到未知路由的 `[]`；新 Rust CLI
