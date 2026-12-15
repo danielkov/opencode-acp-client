@@ -5386,6 +5386,9 @@ export class BridgeServer {
       const hit = sessions.find((session) => session.sessionId === record.acpSessionId);
       const title = hit?.title;
       if (!title) return;
+      // A user rename is an explicit choice and must not be reverted by the agent's
+      // session/list snapshot on a later restore or refresh.
+      if (record.titleFromUser) return;
       // The agent's own name is authoritative for the derive fallback: even when it
       // equals the current title (a restored/derived name), the first prompt must
       // not replace it with its own text.
