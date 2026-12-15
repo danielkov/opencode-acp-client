@@ -124,7 +124,7 @@ the stable ACP schema: `https://github.com/agentclientprotocol/agent-client-prot
    proves the second.
    ★ Three mistakes already made; copy the working form instead of repeating them:
    - **Launch the TUI by absolute path through a login shell**:
-     `tmux new-session -d -s rc "cd $W && zsh -lic 'cd $W && $OC --server http://127.0.0.1:$PORT'"`
+     `tmux new-session -d -s rc "cd $W && bash -lic 'cd $W && $OC --server http://127.0.0.1:$PORT'"`
      (`$OC=/Users/.../.opencode/bin/opencode`). A bare `opencode` in tmux may have **no PATH and exit immediately**,
      after which `tmux capture-pane` answers `can't find pane` — that looks like a blank screen but is really a
      broken launch.

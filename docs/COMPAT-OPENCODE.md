@@ -177,8 +177,8 @@ debugging round:
   that installed naively would overwrite the developer's own binary. This script
   installs into a temporary npm prefix instead.
 
-CI needs: node, pnpm, `tmux` and `zsh` (the real-TUI acceptance drives the TUI in a
-login shell), and `python3` +
+CI needs: node, pnpm, `tmux` and `bash` (the real-TUI acceptance drives the TUI in a
+login shell; `AGENT_SHELL=zsh` restores the old zsh path), and `python3` +
 `jsonschema` (the spec check). `scripts/e2e-real-agent.sh` is deliberately not part
 of the gate — it needs a real ACP agent installed, so it is an occasional check
 rather than a gate.
