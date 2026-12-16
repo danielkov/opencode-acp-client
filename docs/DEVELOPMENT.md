@@ -359,6 +359,23 @@ building; it is the only place those are caught.
 
 ---
 
+### Fresh 13-agent verification
+
+For a run that proves the bridge against every supported agent from a clean state, use:
+
+```bash
+bash scripts/verify-fresh.sh
+```
+
+This creates a new run directory on every invocation, installs the latest `@opencode/cli` and all
+13 real agents there, and gives every agent a private HOME/XDG/config tree. It never reuses the
+machine's global `oc-acp-client`, `opencode`, agent binaries or login state. The runner also
+treats a `BLOCKED` matrix cell as a failure; the result must be 13/13 PASS.
+
+Real provider values live only in `scripts/local/agents.env` (ignored by git), not in this
+repository. The optional templates under `scripts/configs/` contain placeholders only. On Windows,
+the equivalent entry point is `scripts/verify-fresh.ps1`.
+
 ## Verifying on three platforms without touching your own install
 
 A verification run must not read, write or upgrade the `oc-acp-client`, `opencode` or agent

@@ -61,6 +61,9 @@ REFRESH=0
 # Moving this forward is a deliberate act: verify the new release (`pnpm verify:version <v>`), record
 # it in COMPAT-OPENCODE.md, then bump this line.
 OC_VERSION="${OAC_VERIFY_OPENCODE_VERSION:-2.4.1}"
+# Fresh verification deliberately installs latest published versions; the historical cache runner
+# keeps its pinned default unless the caller asks for `latest` explicitly.
+[ "${OAC_VERIFY_FRESH:-0}" = "1" ] && OC_VERSION=latest
 
 # ★ Which agents can be installed PRIVATELY, and how.
 #
@@ -88,7 +91,7 @@ PRIVATE_AGENTS="claude codex qwen dsh gemini copilot pi"
 # write outside its flag would be the one thing this harness exists to prevent — the snapshot
 # check catches it.
 INSTALLER_AGENTS="kimi agy qoder kiro hermes"
-WANT_INSTALLERS="${OAC_VERIFY_INSTALLER_AGENTS:-}"
+WANT_INSTALLERS="${OAC_VERIFY_INSTALLER_AGENTS:-kimi agy qoder kiro hermes}"
 # Same normalisation as `WANT`: a comma is what a script passes, a space is what a person types.
 WANT_INSTALLERS="${WANT_INSTALLERS//,/ }"
 # Fallback list: these can be installed privately when opted in above, but a run may also use the
@@ -96,7 +99,9 @@ WANT_INSTALLERS="${WANT_INSTALLERS//,/ }"
 # always isolate their runtime state (`HERMES_HOME` / `KIRO_HOME`).
 GLOBAL_ONLY_AGENTS="qoder kimi agy hermes kiro"
 
+ALL_THIRTEEN="claude codex qwen dsh gemini copilot pi kimi agy qoder kiro hermes"
 WANT="${OAC_VERIFY_AGENTS:-$PRIVATE_AGENTS}"
+[ "${OAC_VERIFY_FRESH:-0}" = "1" ] && [ -z "${OAC_VERIFY_AGENTS:-}" ] && WANT="$ALL_THIRTEEN"
 # Both spellings are accepted (`claude,qwen` and `claude qwen`): the default above is a space list
 # because that is how a person writes it in a shell, and a comma is what a script usually passes.
 WANT="${WANT//,/ }"
@@ -143,7 +148,7 @@ say "opencode $OC_VERSION"
 say "agents   $WANT${ALLOW_GLOBAL:+ }$([ "$ALLOW_GLOBAL" = 1 ] && echo "(+ global-only: $GLOBAL_ONLY_AGENTS)")"
 
 # ── install (or reuse) ──────────────────────────────────────────────────────
-if [ "$REFRESH" = 0 ] && [ -f "$MANIFEST" ] && [ -d "$PREFIX/node_modules" ]; then
+if [ "${OAC_VERIFY_FRESH:-0}" != "1" ] && [ "$REFRESH" = 0 ] && [ -f "$MANIFEST" ] && [ -d "$PREFIX/node_modules" ]; then
   say "installed already — reusing (no network)"
   INSTALLED=1
 else

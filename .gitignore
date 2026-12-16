@@ -10,3 +10,6 @@ __pycache__/
 
 # build-time upstream source (never committed)
 .upstream/
+
+# Local verification credentials/config (never committed).
+scripts/local/
