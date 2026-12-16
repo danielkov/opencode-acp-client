@@ -372,7 +372,7 @@ This creates a new run directory on every invocation, installs the latest `@open
 machine's global `oc-acp-client`, `opencode`, agent binaries or login state. The runner also
 treats a `BLOCKED` matrix cell as a failure; the result must be 13/13 PASS.
 
-Real provider values live only in `scripts/local/agents.env` (ignored by git), not in this
+The fresh runner is bash-based and reads provider values only from the local ignored env file; it does not rely on the operator's zshrc/bashrc. Real provider values live only in `scripts/local/agents.env` (ignored by git), not in this
 repository. The optional templates under `scripts/configs/` contain placeholders only. On Windows,
 the equivalent entry point is `scripts/verify-fresh.ps1`.
 
