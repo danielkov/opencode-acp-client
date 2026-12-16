@@ -313,6 +313,19 @@ Linux 这一轮不是走形式：它抓出了四处 macOS 假设——默认 `ds
 
 ---
 
+### 全新 13-agent 验证
+
+```bash
+bash scripts/verify-fresh.sh
+```
+
+每次调用都会创建全新的 run 目录，在其中安装最新版 `@opencode/cli` 和 13 个真实 agent，并为每个
+agent 建立独立的 HOME/XDG/config。它不会复用机器上全局的 `oc-acp-client`、`opencode`、agent
+二进制或登录状态；矩阵中的 `BLOCKED` 也会判失败，目标必须是 13/13 PASS。
+
+真实 provider 配置只放在被 git 忽略的 `scripts/local/agents.env`；仓库里的 `scripts/configs/`
+模板只有占位符。Windows 入口是 `scripts/verify-fresh.ps1`。
+
 ## 三平台验证，但不碰你自己的安装
 
 验证跑起来时不能读取、改写或升级开发者日常在用的 `oc-acp-client`、`opencode` 和 agent。

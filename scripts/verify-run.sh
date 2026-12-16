@@ -55,8 +55,8 @@ CACHE="$(posix_path "${OAC_VERIFY_CACHE:-$HOME/.cache/oac-verify}")"
 #     OAC_VERIFY_INSTALLER_AGENTS=kimi,agy,qoder,kiro,hermes bash scripts/verify-run.sh matrix
 # A private run skips an installer agent that was not provisioned, unless the caller explicitly
 # opts into the machine's own CLI with OAC_VERIFY_ALLOW_GLOBAL=1.
-WANT="${OAC_VERIFY_AGENTS:-claude codex qwen dsh gemini copilot pi}"
-INSTALLERS="${OAC_VERIFY_INSTALLER_AGENTS:-}"
+WANT="${OAC_VERIFY_AGENTS:-claude codex qwen dsh gemini copilot pi kimi agy qoder kiro hermes}"
+INSTALLERS="${OAC_VERIFY_INSTALLER_AGENTS:-kimi agy qoder kiro hermes}"
 INSTALLERS="${INSTALLERS//,/ }"
 WANT="${WANT//,/ }"
 # ★ The installer agents must be wrapped like the npm ones, or the matrix's bare command falls
@@ -87,6 +87,7 @@ ARCH="$(node -p 'process.arch')"
 # log said `opencode 2.4.1`; the isolation check only compared PATHS, so it printed
 # "✓ opencode → the provisioned binary" for a wrapper pointing at the wrong prefix.
 OC_VERSION="${OAC_VERIFY_OPENCODE_VERSION:-2.4.1}"
+[ "${OAC_VERIFY_FRESH:-0}" = "1" ] && OC_VERSION="${OAC_VERIFY_OPENCODE_VERSION:-latest}"
 AGENT_KEY="$(printf '%s %s' "$WANT" "$INSTALLERS" | tr ' ' '\n' | sort -u | tr '\n' '-' | sed 's/-$//')"
 PREFIX="$CACHE/prefix-$PLATFORM-$ARCH-node$NODE_MAJOR-oc$OC_VERSION-$AGENT_KEY"
 [ -d "$PREFIX/node_modules" ] || die "not provisioned: $PREFIX

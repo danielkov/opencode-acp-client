@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "{{PI_PROVIDER}}": {
+      "baseUrl": "{{OPENAI_BASE_URL}}",
+      "api": "openai-completions",
+      "apiKey": "{{OPENAI_API_KEY}}",
+      "models": [{ "id": "{{PI_MODEL}}" }]
+    }
+  }
+}

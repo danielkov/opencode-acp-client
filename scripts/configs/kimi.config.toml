@@ -1,0 +1,13 @@
+default_model = "gateway/{{KIMI_MODEL}}"
+
+[providers.gateway]
+type = "openai"
+base_url = "{{OPENAI_BASE_URL}}"
+api_key_env = "OPENAI_API_KEY"
+
+[models."gateway/{{KIMI_MODEL}}"]
+provider = "gateway"
+model = "{{KIMI_MODEL}}"
+max_context_size = 1000000
+display_name = "{{KIMI_MODEL}}"
+capabilities = ["tool_use"]

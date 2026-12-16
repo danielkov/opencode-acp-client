@@ -1,0 +1,9 @@
+{
+  "providers": {
+    "gateway": {
+      "baseUrl": "{{OPENAI_BASE_URL}}",
+      "apiKey": "{{OPENAI_API_KEY}}"
+    }
+  },
+  "model": "gateway/{{QODER_MODEL}}"
+}

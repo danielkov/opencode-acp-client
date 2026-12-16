@@ -1,0 +1,15 @@
+{
+  "security": { "auth": { "selectedType": "gemini-api-key" } },
+  "model": { "name": "cm-gemini" },
+  "modelConfigs": {
+    "customAliases": {
+      "cm-gemini": {
+        "extends": "chat-base-3",
+        "modelConfig": {
+          "model": "{{GEMINI_MODEL}}",
+          "generateContentConfig": { "topK": 40 }
+        }
+      }
+    }
+  }
+}
