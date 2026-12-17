@@ -176,6 +176,9 @@ else
   fi
   PKGS=("@opencode/cli@$OC_PIN")
   for id in $WANT; do
+    # `opencode` is the TUI binary already installed as @opencode/cli; it is also the
+    # `opencode acp` agent in the matrix, so it needs no second npm package.
+    [ "$id" = "opencode" ] && continue
     # Global-only agents have no private package; they are reported below and wrapped by
     # verify-run.sh only when OAC_VERIFY_ALLOW_GLOBAL=1. Do not fail the provision on them.
     case " $GLOBAL_ONLY_AGENTS " in *" $id "*) continue ;; esac

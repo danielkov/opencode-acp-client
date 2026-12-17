@@ -7,3 +7,10 @@ fresh per-run HOME before the matrix starts.
 Required placeholders include `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `PI_PROVIDER`, `PI_MODEL`,
 `CODEX_PROVIDER`, `CODEX_MODEL`, `KIMI_MODEL`, `QODER_MODEL` and `HERMES_MODEL`. Model values
 may also be set in the local config files.
+
+## DeepSeek official API profile
+
+`deepseek.env` is the non-secret template for the default real-agent provider
+(`https://api.deepseek.com`) and the `deepseek-v4-pro` model. It contains only
+placeholder names; `scripts/verify-fresh.sh` loads `scripts/local/agents.env`
+before rendering the templates.

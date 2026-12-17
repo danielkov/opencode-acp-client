@@ -143,6 +143,8 @@ agent_cmd() {
 
 PRIVATE_NAMES="oc-acp-client opencode"
 for id in $WANT; do
+  # `opencode` is also a matrix agent id, but its wrapper is installed above as the TUI binary.
+  [ "$id" = "opencode" ] && continue
   cmd="$(agent_cmd "$id")"
   if [ -z "$cmd" ]; then
     # A globally-installed agent the user opted into: wrapped only if the flag allows it.
@@ -359,7 +361,7 @@ case "$SUITE" in
     fi ;;
   capabilities) bash "$ROOT/scripts/e2e-capabilities.sh" || SUITE_STATUS=$? ;;
   smoke)        bash "$ROOT/scripts/e2e-smoke.sh" || SUITE_STATUS=$? ;;
-  matrix)       node "$ROOT/scripts/e2e-matrix-real.mjs" || SUITE_STATUS=$? ;;
+  matrix)       node "$ROOT/scripts/e2e-matrix-real.mjs" --agents "$WANT" || SUITE_STATUS=$? ;;
   agents)       bash "$ROOT/scripts/e2e-agent-matrix.sh" || SUITE_STATUS=$? ;;
   *) die "unknown suite '$SUITE' (gate|capabilities|smoke|matrix|agents)" ;;
 esac

@@ -151,6 +151,14 @@ CI 需要：node、pnpm、`tmux` 与 `bash`（真 TUI 验收在 bash 登录 shel
 
 > **关于上游 GitHub release 事件**：opencode 是另一个仓库，GitHub 的 `release` event 只能触发该仓库自己的 workflow，不能直接触发本仓库。本仓库的 `opencode-release` workflow 因此会在自己的定时任务中轮询 opencode releases atom feed（也保留带 `client_payload.version` 的 `repository_dispatch` 供外部 relay 使用），解析最新 v2 tag 后，在 GitHub 托管的 Linux、macOS、Windows runner 上运行不涉及真实 agent 的门控。`scripts/watch-opencode-releases.sh` 仍作为可选的外部 relay；这里不声称存在上游 webhook。
 
+## agent 发布检查
+
+`.github/workflows/agent-release.yml` 每天运行，也支持手动触发。它检查支持 agent 项目的公开
+GitHub release atom feed，与 `.github/agent-release-seen.json` 比较稳定 tag，只对 tag 发生变化的
+agent（或手动指定的 agent）运行真实 agent matrix。provider profile 使用 DeepSeek 官方 OpenAI
+兼容 API，密钥来自仓库 secret `DEEPSEEK_API_KEY`，不存入仓库。没有公开 release feed 的
+`agy`、`qoder`、`kiro` 支持手动触发，不做自动 tag 检测。
+
 ## 这个门控**不**覆盖什么
 
 - **其它平台**：CI 跑在 Linux 上；TUI 的渲染与终端/平台相关，Windows/macOS 各有各的毛病。

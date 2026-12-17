@@ -20,8 +20,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
 
 PLATFORMS="${1:-${OAC_VERIFY_PLATFORMS:-mac,linux,windows}}"
-AGENTS="${2:-${OAC_VERIFY_AGENTS:-claude,codex,qwen,dsh,gemini,copilot,pi,kimi,agy,qoder,kiro,hermes}}"
+AGENTS="${2:-${OAC_VERIFY_AGENTS:-claude,codex,qwen,dsh,gemini,copilot,pi,kimi,agy,qoder,kiro,hermes,opencode}}"
 AGENTS="${AGENTS// /,}"
+EXPECTED_AGENTS="${OAC_VERIFY_EXPECTED_AGENTS:-$AGENTS}"
+EXPECTED_COUNT="$(printf '%s' "$EXPECTED_AGENTS" | tr ',' '\n' | sed '/^$/d' | wc -l | tr -d ' ')"
 LOCAL_ENV="$ROOT/scripts/local/agents.env"
 if [ -f "$LOCAL_ENV" ]; then
   # shellcheck disable=SC1090
@@ -153,8 +155,8 @@ while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
     if grep -qE '[1-9][0-9]* blocked' "$OAC_VERIFY_RUN/matrix-$attempt.log"; then
       echo "✗ fresh verification produced BLOCKED cells; treating them as failure" >&2
       status=1
-    elif ! grep -qE '13 passed, 0 blocked' "$OAC_VERIFY_RUN/matrix-$attempt.log"; then
-      echo "✗ fresh verification did not report 13 passed, 0 blocked" >&2
+    elif ! grep -qE "${EXPECTED_COUNT} passed, 0 blocked" "$OAC_VERIFY_RUN/matrix-$attempt.log"; then
+      echo "✗ fresh verification did not report ${EXPECTED_COUNT} passed, 0 blocked" >&2
       status=1
     fi
   fi
@@ -173,9 +175,9 @@ if ! diff -q "$OAC_VERIFY_RUN/global-before.txt" "$OAC_VERIFY_RUN/global-after.t
 fi
 
 if [ "$status" -ne 0 ]; then
-  echo "✗ fresh 13-agent verification failed (run dir: $RUN)" >&2
+  echo "✗ fresh ${EXPECTED_COUNT}-agent verification failed (run dir: $RUN)" >&2
   exit "$status"
 fi
-echo "✓ fresh 13-agent verification passed (run dir: $RUN)"
+echo "✓ fresh ${EXPECTED_COUNT}-agent verification passed (run dir: $RUN)"
 if [ "$OAC_VERIFY_KEEP" != "1" ]; then rm -rf "$RUN"; fi
 exit 0

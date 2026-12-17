@@ -323,7 +323,7 @@ bash scripts/verify-fresh.sh
 agent 建立独立的 HOME/XDG/config。它不会复用机器上全局的 `oc-acp-client`、`opencode`、agent
 二进制或登录状态；矩阵中的 `BLOCKED` 也会判失败，目标必须是 13/13 PASS。
 
-全新验证器是 bash 入口，只从被 git 忽略的本地 env 文件读取 provider 配置，不依赖操作者机器上的 zshrc/bashrc。真实 provider 配置只放在被 git 忽略的 `scripts/local/agents.env`；仓库里的 `scripts/configs/`
+全新验证器是 bash 入口，只从被 git 忽略的本地 env 文件读取 provider 配置，不依赖操作者机器上的 zshrc/bashrc。默认测试 profile 使用 DeepSeek 官方 OpenAI 兼容 API（`https://api.deepseek.com`，模型 `deepseek-v4-pro`）；`scripts/configs/deepseek.env` 是不含密钥的占位模板。单 agent 或逗号分隔子集可用 `bash scripts/verify-real-agents.sh claude` / `bash scripts/verify-real-agents.sh claude,codex`，默认 `all` 运行全部 13 个。真实 provider 配置只放在被 git 忽略的 `scripts/local/agents.env`；仓库里的 `scripts/configs/`
 模板只有占位符。Windows 入口是 `scripts/verify-fresh.ps1`。
 
 ## 三平台验证，但不碰你自己的安装
