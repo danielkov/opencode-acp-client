@@ -125,6 +125,7 @@ jobs:
       - name: Run real agent matrix for ${{ matrix.agent }}
         env:
           AGENT: ${{ matrix.agent }}
+          QODER_PERSONAL_ACCESS_TOKEN: ${{ secrets.QODER_PERSONAL_ACCESS_TOKEN }}
         run: bash scripts/verify-real-agents.sh "$AGENT"
       - name: Keep matrix evidence
         if: always()
