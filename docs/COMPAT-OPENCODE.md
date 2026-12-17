@@ -193,8 +193,9 @@ GitHub release atom feeds for the supported agent projects, compares stable tags
 `.github/agent-release-seen.json`, and runs the real-agent matrix only for agents whose tags
 changed (or the explicitly selected manual agent). The provider profile is DeepSeek's official
 OpenAI-compatible API through repository secret `DEEPSEEK_API_KEY`; no secret is stored in the
-repository. Vendors without a public release feed (`agy`, `qoder`, `kiro`) are available through
-manual dispatch, not automatic tag detection.
+repository. Qoder is monitored through its public CN version manifest; the remaining vendors without a
+supported public release feed (`agy`, `kiro`) are available through manual dispatch, not automatic
+tag detection.
 
 ## What this does not cover
 
