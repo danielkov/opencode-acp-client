@@ -186,6 +186,16 @@ rather than a gate.
 
 > **Upstream GitHub release events:** opencode is a different repository, and GitHub's `release` event only triggers workflows in the repository where the release is created. This repository's `opencode-release` workflow therefore polls the opencode releases atom feed on its own schedule (and also accepts `repository_dispatch` with `client_payload.version` for an external relay), resolves the newest v2 tag, and then runs the non-agent gate on GitHub-hosted Linux, macOS and Windows runners. `scripts/watch-opencode-releases.sh` remains available as an optional external relay; no upstream webhook is claimed.
 
+## Agent release checks
+
+`.github/workflows/agent-release.yml` runs daily and on manual dispatch. It checks the public
+GitHub release atom feeds for the supported agent projects, compares stable tags with
+`.github/agent-release-seen.json`, and runs the real-agent matrix only for agents whose tags
+changed (or the explicitly selected manual agent). The provider profile is DeepSeek's official
+OpenAI-compatible API through repository secret `DEEPSEEK_API_KEY`; no secret is stored in the
+repository. Vendors without a public release feed (`agy`, `qoder`, `kiro`) are available through
+manual dispatch, not automatic tag detection.
+
 ## What this does not cover
 
 - **A different platform.** The CI job runs on Linux; the TUI's rendering is

@@ -59,7 +59,9 @@
     "verify:provision": "bash scripts/verify-provision.sh",
     "verify:private": "bash scripts/verify-run.sh",
     "verify:all": "bash scripts/verify-all.sh",
-    "verify:fresh": "bash scripts/verify-fresh.sh"
+    "verify:fresh": "bash scripts/verify-fresh.sh",
+    "verify:real": "bash scripts/verify-real-agents.sh",
+    "watch:agents": "bash scripts/check-agent-releases.sh all"
   },
   "engines": {
     "node": ">=20"

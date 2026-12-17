@@ -715,6 +715,10 @@ const privateAvailable = (id) => Boolean(verifyBin && existsSync(join(verifyBin,
 const agents = discoverAgents()
   .filter((a) => !onlyAgents || onlyAgents.includes(a.id))
   .filter((a) => !verifyBin || privateAvailable(a.id) || allowGlobal);
+// `opencode` and `pi` are assembled per TUI below rather than coming from `discoverAgents()`;
+// apply the same explicit `--agents` selection to them, otherwise a single-agent run would
+// silently execute two extra cells (and the fresh runner's expected-count check would fail).
+const hardcodedSelected = (id) => !onlyAgents || onlyAgents.includes(id);
 if (verifyBin) {
   for (const id of ['hermes', 'kiro']) {
     if (!privateAvailable(id) && !allowGlobal) {
@@ -767,12 +771,12 @@ for (const tui of tuis) {
   // the whole point of testing it here rather than once. `command` is resolved lazily so a
   // version that cannot serve ACP reports as its own cell instead of poisoning the list.
   const agentsForRow = [
-    { id: 'opencode', command: [tui.bin, 'acp'] },
+    ...(hardcodedSelected('opencode') ? [{ id: 'opencode', command: [tui.bin, 'acp'] }] : []),
     // pi + pi-acp: spawns `pi --mode rpc` and bridges it to ACP. Two settings in
     // `~/.pi/agent/settings.json` decide whether a cell means anything — `quietStartup: true`
     // (otherwise the first turn's text is pi's startup banner, not the model's answer) and
     // `defaultProvider`/`defaultModel` as separate fields (see docs/AGENT-CAPABILITIES.md §2.7).
-    { id: 'pi', command: ['pi-acp'] },
+    ...(hardcodedSelected('pi') ? [{ id: 'pi', command: ['pi-acp'] }] : []),
     ...agents,
   ];
   for (const agent of agentsForRow) {
