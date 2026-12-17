@@ -184,7 +184,7 @@ of the gate — it needs a real ACP agent installed, so it is an occasional chec
 rather than a gate.
 
 
-> **Upstream GitHub release events:** opencode is a different repository, and GitHub's `release` event only triggers workflows in the repository where the release is created. The current setup is therefore a timer relay: `scripts/watch-opencode-releases.sh` polls the releases atom feed and, when a new tag is seen, uses `repository_dispatch` (with `GITHUB_REPOSITORY` and `gh`) to trigger this repository's `opencode-release` workflow. This already gives automatic verification after a new opencode release; the trigger point is this repository's scheduled relay, not an upstream webhook.
+> **Upstream GitHub release events:** opencode is a different repository, and GitHub's `release` event only triggers workflows in the repository where the release is created. This repository's `opencode-release` workflow therefore polls the opencode releases atom feed on its own schedule (and also accepts `repository_dispatch` with `client_payload.version` for an external relay), resolves the newest v2 tag, and then runs the non-agent gate on GitHub-hosted Linux, macOS and Windows runners. `scripts/watch-opencode-releases.sh` remains available as an optional external relay; no upstream webhook is claimed.
 
 ## What this does not cover
 

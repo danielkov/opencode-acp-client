@@ -149,7 +149,7 @@ CI 需要：node、pnpm、`tmux` 与 `bash`（真 TUI 验收在 bash 登录 shel
 检查而不是门控。
 
 
-> **关于上游 GitHub release 事件**：opencode 是另一个仓库，GitHub 的 `release` event 只能触发该仓库自己的 workflow，不能直接触发本仓库。当前方案是用 `scripts/watch-opencode-releases.sh` 定时读取 releases atom feed，发现新 tag 后通过 `repository_dispatch`（需要 `GITHUB_REPOSITORY` 和 `gh`）触发本仓库的 `opencode-release` workflow；因此已支持“opencode 发布新版后自动验证”，但触发点是本仓库的定时 relay，不是上游仓库的 webhook。
+> **关于上游 GitHub release 事件**：opencode 是另一个仓库，GitHub 的 `release` event 只能触发该仓库自己的 workflow，不能直接触发本仓库。本仓库的 `opencode-release` workflow 因此会在自己的定时任务中轮询 opencode releases atom feed（也保留带 `client_payload.version` 的 `repository_dispatch` 供外部 relay 使用），解析最新 v2 tag 后，在 GitHub 托管的 Linux、macOS、Windows runner 上运行不涉及真实 agent 的门控。`scripts/watch-opencode-releases.sh` 仍作为可选的外部 relay；这里不声称存在上游 webhook。
 
 ## 这个门控**不**覆盖什么
 
