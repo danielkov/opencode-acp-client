@@ -98,6 +98,9 @@ describe('the surface the client boots against', () => {
     expect(info).toHaveProperty('pid');
     expect(Array.isArray(info.urls)).toBe(true);
     expect(info.paths).toMatchObject({ tmp: expect.any(String) });
+    // The bridge identity is a registered superset, so clients can distinguish this server
+    // without changing the protocol version that compatibility checks use.
+    expect(info.bridge).toMatchObject({ name: 'opencode-acp-client', version: expect.any(String) });
     // `additionalProperties: false` — `healthy` used to ride along here.
     expect(info).not.toHaveProperty('healthy');
   });

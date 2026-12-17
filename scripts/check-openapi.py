@@ -71,7 +71,7 @@ ALLOWED = {
     # mode the bridge that served the session lives in another process, so the in-process server
     # the launcher holds answered no traffic and knew nothing — measured: the epilogue fell back
     # to the native `opencode -s …` line, the exact failure the rewrite exists to prevent.
-    "/api/info": "we add `prompted`/`viewed` — the two session ids the exit epilogue ranks",
+    "/api/info": "we add `bridge` identity plus `prompted`/`viewed` — the two session ids the exit epilogue ranks",
     # ★ `worktree` / `expanded` / `directory` on the project object are GONE: `90d3282` added them
     # for the desktop, the published `Project` schema has none of them, and the desktop ships on its
     # own branch. `sandboxes` and `time` stay — `Project` requires them, and the TUI's own /open

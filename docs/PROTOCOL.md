@@ -120,7 +120,7 @@ The `server.connected` frame is the handshake; the client treats its absence as
 
 | Route | Response |
 |---|---|
-| `GET /api/info` | `{location, data:{healthy:true, version, pid}}` — **the client refuses to attach without this** |
+| `GET /api/info` | `{version, pid, urls, paths, bridge:{name,version}, …}` — **the client refuses to attach without this**; `version` remains the opencode compatibility version, while `bridge` identifies this ACP bridge |
 | `GET /path` | `{home, state, config, worktree, directory}` |
 | `GET /config` | `{}` |
 | `GET /config/providers` | `{providers:{}, default:{}}` |

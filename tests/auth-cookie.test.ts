@@ -36,6 +36,21 @@ describe('a pairing link signs a browser in past the first request', () => {
     expect(passwordAccepted(request({ referer: 'https://host:12305/api/info' }), 's3cret')).toBe(false);
   });
 
+  it('accepts a Basic credential even when a stale bridge cookie is also present', () => {
+    // A Safari/Chrome jar can hold an old oc_acp_auth cookie after a state reset; the
+    // old else-if parser never looked at Authorization when a cookie existed, so a
+    // valid pairing link header could still answer 401. Every source is now checked.
+    expect(
+      passwordAccepted(
+        request({
+          cookie: `${AUTH_COOKIE}=stale`,
+          authorization: `Basic ${token('s3cret')}`,
+        }),
+        's3cret',
+      ),
+    ).toBe(true);
+  });
+
   it('reads the token out of a cookie header with several entries', () => {
     expect(cookieToken(request({ cookie: `a=1; ${AUTH_COOKIE}=${token('s3cret')}; b=2` }))).toBe('s3cret');
   });
@@ -67,3 +82,4 @@ describe('a pairing link signs a browser in past the first request', () => {
     expect(passwordRequiredFor({ path: '/api/info', password: 's3cret', remoteAddress: '10.1.2.3' })).toBe(true);
   });
 });
+

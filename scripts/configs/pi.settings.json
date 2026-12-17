@@ -1,0 +1,5 @@
+{
+  "quietStartup": true,
+  "defaultProvider": "{{PI_PROVIDER}}",
+  "defaultModel": "{{PI_MODEL}}"
+}

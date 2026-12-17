@@ -1,97 +1,167 @@
 name: opencode release
 
-# Watches opencode's own releases: a new release >= 2.0.0 must pass this
-# repository's whole gate against that exact binary.
+# Watches opencode's releases and runs the non-agent verification matrix on GitHub:
+# Linux, macOS and Windows. The version gate installs the exact opencode v2 build under
+# a temporary prefix; no developer state or real ACP agents are used.
 #
-# The verification itself lives in scripts/check-opencode-version.sh, so a red
-# run here can be reproduced locally with one command:
+# The verification lives in scripts/check-opencode-version.sh and scripts/verify*.sh so a
+# red run can be reproduced locally:
 #
 #   bash scripts/check-opencode-version.sh latest-v2
+#   pnpm verify:win
 #
-# This file is only the timer and the reporting around it. Note that the GitHub
-# API is deliberately *not* used to find the release: an unauthenticated API call
-# gets rate-limited, and a rate-limited watcher sees "no releases" and stays
-# green forever. The releases atom feed has no such quota.
+# Upstream releases should be detected from here, not assumed from an external relay:
+# the resolver below polls the releases feed on every scheduled/dispatched run.
 
 on:
   schedule:
-    # Daily. Releases are not that frequent, and a full run downloads ~200 MB.
+    # Daily. A full run downloads an opencode binary and the Linux/Windows gates are heavy.
     - cron: '17 6 * * *'
   repository_dispatch:
     types: [opencode-release]
   workflow_dispatch:
     inputs:
       version:
-        description: 'opencode version to verify (default: newest >= 2.0.0)'
+        description: 'opencode version to verify (default: newest release >= 2.0.0)'
         required: false
         default: latest-v2
+
+concurrency:
+  group: opencode-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
   issues: write
 
 jobs:
-  gate:
+  # Resolve the newest supported opencode tag once, so every platform verifies the same
+  # exact release. The resolver is deliberately not an unauthenticated GitHub API call.
+  resolve:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Resolve opencode version
+        id: version
+        shell: bash
+        run: |
+          VERSION="${{ github.event.client_payload.version || github.event.inputs.version || 'latest-v2' }}"
+          if [ "$VERSION" = "latest-v2" ]; then
+            FEED="$(curl -fsSL --max-time 30 https://github.com/anomalyco/opencode/releases.atom)"
+            VERSION="$(printf '%s' "$FEED" | grep -oE 'releases/tag/v[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's#releases/tag/v##')"
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "could not resolve a supported opencode release" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "resolved opencode version: $VERSION"
+
+  gate:
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-latest
+          - platform: macos
+            runner: macos-latest
+          - platform: windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: ${{ matrix.platform == 'windows' && 'pwsh' || 'bash' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 11.7.0
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
 
-      - name: Install dependencies
+      - name: Install dependencies (Linux/macOS)
+        if: matrix.platform != 'windows'
+        shell: bash
         run: pnpm install --frozen-lockfile
 
-      - name: Install tmux (the real-TUI acceptance needs it) and the spec checker
+      - name: Install dependencies (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: pnpm install --frozen-lockfile
+
+      - name: Install tmux and spec checker (Linux/macOS)
+        if: matrix.platform != 'windows'
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux zsh unzip python3-pip
+          case "${{ matrix.platform }}" in
+            linux)
+              sudo apt-get update
+              sudo apt-get install -y tmux zsh unzip python3-pip
+              ;;
+            macos)
+              brew install tmux || true
+              ;;
+          esac
           python3 -m pip install --user jsonschema
 
-      - name: Verify against one opencode version
-        id: verify
-        run: |
-          VERSION="${{ github.event.client_payload.version || github.event.inputs.version || 'latest-v2' }}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          bash scripts/check-opencode-version.sh "$VERSION"
+      - name: Verify against one opencode version (Linux/macOS)
+        if: matrix.platform != 'windows'
+        shell: bash
+        run: bash scripts/check-opencode-version.sh "${{ needs.resolve.outputs.version }}"
 
-      # Keep what that version rendered, pass or fail: on a failure it is the
-      # evidence, on a pass it is the thing to diff against the next release.
-      - name: Keep the rendered screens
-        if: always()
+      - name: Verify against one opencode version (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ needs.resolve.outputs.version }}'
+          $work = Join-Path $env:RUNNER_TEMP "opencode-$version"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          & npm.cmd install --global --prefix $work "@opencode/cli@$version"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin = Get-ChildItem -Path $work -Recurse -Filter opencode.exe | Select-Object -First 1
+          if (-not $bin) { throw "opencode.exe was not installed under $work" }
+          $env:OPENCODE_BIN = $bin.FullName
+          & node scripts/verify-windows.mjs
+
+      - name: Keep rendered screens
+        if: always() && matrix.platform != 'windows'
         uses: actions/upload-artifact@v4
         with:
-          name: tui-screens
+          name: tui-screens-${{ matrix.platform }}
           path: .artifacts/
           if-no-files-found: ignore
 
-      # A failing gate is news about opencode, not about this commit, so it gets
-      # an issue rather than only a red check nobody watches.
-      - name: Report a failing release
-        if: failure()
+  report:
+    needs: gate
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report failing release verification
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION="${{ steps.verify.outputs.version || github.event.client_payload.version || github.event.inputs.version || 'latest-v2' }}"
+          VERSION="${{ needs.resolve.outputs.version || github.event.client_payload.version || github.event.inputs.version || 'latest-v2' }}"
           TITLE="opencode release gate failed: $VERSION"
           if gh issue list --state open --search "$TITLE in:title" --json number --jq 'length' | grep -qv '^0$'; then
             echo "an open issue already covers $VERSION"
             exit 0
           fi
           gh issue create --title "$TITLE" --body "$(printf '%s\n' \
-            "The gate failed against opencode \`$VERSION\`." \
+            "The three-platform gate failed against opencode $VERSION." \
             "" \
-            "Run it locally to see the same failure:" \
+            "Run locally:" \
             "" \
             '```bash' \
             "bash scripts/check-opencode-version.sh $VERSION" \
             '```' \
             "" \
-            "Job: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}")"
+            "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}")"

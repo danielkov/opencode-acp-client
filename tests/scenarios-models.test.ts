@@ -585,6 +585,33 @@ describe('restored from main while resolving the Windows merge', () => {
 });
 
 describe('startup /api/model race and fallback catalog', () => {
+  it('waits for the pooled agent initialize before the first prompt', async () => {
+    const url = await start('rich-turn', { FAKE_ACP_DELAY_INIT_MS: '350' });
+    const session = await createSession(url);
+    // A palette/model warm-up can attach a pooled client while initialize is still in flight.
+    // The first prompt must wait for initialize instead of sending session/prompt into a
+    // connection the SDK rejects with "ACP connection must be initialized".
+    const turn = await fetch(`${url}/api/session/${session}/prompt`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'msg_init_race', text: 'hello after init', files: [], agents: [], delivery: 'steer' }),
+    });
+    expect(turn.status).toBe(200);
+    const deadline = Date.now() + 5000;
+    let settled = false;
+    while (Date.now() < deadline) {
+      const body = (await (await fetch(`${url}/api/session/${session}/message?order=desc`)).json()) as {
+        data: Array<{ type?: string; content?: unknown[] }>;
+      };
+      if (body.data.some((message) => message.type === 'assistant')) {
+        settled = true;
+        break;
+      }
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    expect(settled).toBe(true);
+  });
+
   it('awaits an in-flight ensureAgent(focused) when session/load is still running', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'oac-inflight-model-'));
     const mapPath = join(dir, 'sessions.json');

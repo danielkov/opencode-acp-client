@@ -129,42 +129,35 @@ export async function forwardStatic(
  * is the kind of thing that gets copied into somewhere that matters.
  */
 export function passwordAccepted(request: http.IncomingMessage, password: string): boolean {
+  return presentedCredentials(request).some((presented) => equalsSecret(presented, password));
+}
+
+/** Every password-shaped credential a request presents, across all supported transports. */
+function presentedCredentials(request: http.IncomingMessage): string[] {
+  const values: string[] = [];
   const url = new URL(request.url ?? '/', 'http://placeholder');
-  const token = url.searchParams.get('auth_token');
-  let presented: string | undefined;
-  if (token) {
-    const decoded = decodeBase64(token);
-    if (decoded !== undefined) presented = decoded.slice(decoded.indexOf(':') + 1);
-  } else if (refererToken(request) !== undefined) {
-    // ★ A page served from the service worker's cache never reaches the bridge, so the
-    // `?auth_token=` navigation that sets the cookie never happens — and every `/api/*` call from
-    // that cached page then arrives with no credential. Measured on the owner's host: the log
-    // showed repeated `401 GET /api/event` with NO preceding `GET /?auth_token=…`, i.e. the page
-    // came from cache. The browser still sends the initiating page's full URL as `Referer` for
-    // same-origin requests, token included, so accepting that token closes the gap without asking
-    // the user to unregister anything. It is not a weaker secret: whoever can set a Referer holding
-    // a valid token already has the token.
-    presented = refererToken(request);
-  } else if (cookieToken(request) !== undefined) {
-    // ★ The `?auth_token=` link signs a browser in, but only for the ONE request that carries it:
-    // the page then fetches `/api/*` without the query, and the browser answered a `401` +
-    // `WWW-Authenticate` with a native account/password dialog — reported as "the token link still
-    // asks me to log in". The page sets this cookie on the first accepted request, so every later
-    // request carries the same credential without any prompt.
-    presented = cookieToken(request);
-  } else {
-    const header = request.headers.authorization ?? '';
-    const match = /^Basic\s+(.+)$/i.exec(header);
-    if (match?.[1]) {
-      const decoded = decodeBase64(match[1]);
-      if (decoded !== undefined) presented = decoded.slice(decoded.indexOf(':') + 1);
-    }
+  const query = url.searchParams.get('auth_token');
+  if (query) {
+    const decoded = decodeBase64(query);
+    if (decoded !== undefined) values.push(decoded.slice(decoded.indexOf(':') + 1));
   }
-  if (presented === undefined) return false;
-  if (presented.length !== password.length) return false;
+  const referer = refererToken(request);
+  if (referer !== undefined) values.push(referer);
+  const cookie = cookieToken(request);
+  if (cookie !== undefined) values.push(cookie);
+  const match = /^Basic\s+(.+)$/i.exec(request.headers.authorization ?? '');
+  if (match?.[1]) {
+    const decoded = decodeBase64(match[1]);
+    if (decoded !== undefined) values.push(decoded.slice(decoded.indexOf(':') + 1));
+  }
+  return values;
+}
+
+function equalsSecret(presented: string, expected: string): boolean {
+  if (presented.length !== expected.length) return false;
   let difference = 0;
-  for (let index = 0; index < password.length; index += 1) {
-    difference |= presented.charCodeAt(index) ^ password.charCodeAt(index);
+  for (let index = 0; index < expected.length; index += 1) {
+    difference |= presented.charCodeAt(index) ^ expected.charCodeAt(index);
   }
   return difference === 0;
 }
@@ -228,6 +221,29 @@ export function cookieMatches(request: http.IncomingMessage, secret: string): bo
 export function authCookieHeader(request: http.IncomingMessage, token: string): string {
   const secure = request.headers['x-forwarded-proto'] === 'https' || Boolean((request.socket as { encrypted?: boolean }).encrypted);
   return `${AUTH_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${secure ? '; Secure' : ''}`;
+}
+
+/** The token returned by GET /auth/connect/:code (a stable session credential, not the raw password). */
+export function pairingToken(secret: string): string {
+  return createHmac('sha256', secret).update('oc_acp_pairing:v1').digest('base64url');
+}
+
+/**
+ * Whether a request carries a valid bridge credential: the configured web password, the
+ * pairing token, a session cookie, or an auth_token/referer token. The pairing token lets
+ * opencode v2.1-v2.6's /api/pair + /auth/connect flow work without exposing the raw
+ * password, while older `?auth_token=` pairing links keep working unchanged.
+ */
+export function credentialAccepted(
+  request: http.IncomingMessage,
+  password: string,
+  secret?: string,
+): boolean {
+  const candidates = presentedCredentials(request);
+  if (candidates.some((presented) => equalsSecret(presented, password))) return true;
+  if (!secret) return false;
+  const token = pairingToken(secret);
+  return candidates.some((presented) => equalsSecret(presented, token));
 }
 
 function decodeBase64(input: string): string | undefined {

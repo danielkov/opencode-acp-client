@@ -1,0 +1,4 @@
+{
+  "modelProvider": "gemini",
+  "model": "{{AGY_MODEL}}"
+}

@@ -79,11 +79,12 @@ take_lock() {
 check_once() {
   local feed tag seen newest
   feed="$(curl -fsSL --max-time 25 "$FEED_URL")" || { log "could not fetch $FEED_URL"; return 1; }
-  # Newest entry first in the feed; the title is the tag (e.g. `v2.0.32`).
-  tag="$(printf '%s' "$feed" | grep -o '<title>[^<]*</title>' | sed -n '2p' | sed 's/<[^>]*>//g')"
-  [ -n "$tag" ] || tag="$(printf '%s' "$feed" | grep -o 'releases/tag/v[0-9][^"]*' | head -1 | sed 's#releases/tag/##')"
-  [ -n "$tag" ] || { log "no release tag found in the feed"; return 1; }
-  tag="${tag#v}"
+  # Newest *supported v2* entry first in the feed. The repository also publishes
+  # process-daemon and opencode-native releases, which sort above v2 tags; taking the
+  # second `<title>` therefore made the watcher permanently ignore real v2 releases.
+  # Read entry links instead and pick the first plain `v2.x.y` tag.
+  tag="$(printf '%s' "$feed" | grep -oE 'releases/tag/v[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's#releases/tag/v##')"
+  [ -n "$tag" ] || { log "no supported v2 release tag found in the feed"; return 1; }
 
   case "$tag" in
     2.*.*) ;;

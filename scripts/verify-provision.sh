@@ -61,6 +61,9 @@ REFRESH=0
 # Moving this forward is a deliberate act: verify the new release (`pnpm verify:version <v>`), record
 # it in COMPAT-OPENCODE.md, then bump this line.
 OC_VERSION="${OAC_VERIFY_OPENCODE_VERSION:-2.4.1}"
+# Fresh verification deliberately installs latest published versions; the historical cache runner
+# keeps its pinned default unless the caller asks for `latest` explicitly.
+[ "${OAC_VERIFY_FRESH:-0}" = "1" ] && OC_VERSION=latest
 
 # ★ Which agents can be installed PRIVATELY, and how.
 #
@@ -88,7 +91,7 @@ PRIVATE_AGENTS="claude codex qwen dsh gemini copilot pi"
 # write outside its flag would be the one thing this harness exists to prevent — the snapshot
 # check catches it.
 INSTALLER_AGENTS="kimi agy qoder kiro hermes"
-WANT_INSTALLERS="${OAC_VERIFY_INSTALLER_AGENTS:-}"
+WANT_INSTALLERS="${OAC_VERIFY_INSTALLER_AGENTS:-kimi agy qoder kiro hermes}"
 # Same normalisation as `WANT`: a comma is what a script passes, a space is what a person types.
 WANT_INSTALLERS="${WANT_INSTALLERS//,/ }"
 # Fallback list: these can be installed privately when opted in above, but a run may also use the
@@ -96,7 +99,9 @@ WANT_INSTALLERS="${WANT_INSTALLERS//,/ }"
 # always isolate their runtime state (`HERMES_HOME` / `KIRO_HOME`).
 GLOBAL_ONLY_AGENTS="qoder kimi agy hermes kiro"
 
+ALL_THIRTEEN="claude codex qwen dsh gemini copilot pi kimi agy qoder kiro hermes"
 WANT="${OAC_VERIFY_AGENTS:-$PRIVATE_AGENTS}"
+[ "${OAC_VERIFY_FRESH:-0}" = "1" ] && [ -z "${OAC_VERIFY_AGENTS:-}" ] && WANT="$ALL_THIRTEEN"
 # Both spellings are accepted (`claude,qwen` and `claude qwen`): the default above is a space list
 # because that is how a person writes it in a shell, and a comma is what a script usually passes.
 WANT="${WANT//,/ }"
@@ -143,7 +148,7 @@ say "opencode $OC_VERSION"
 say "agents   $WANT${ALLOW_GLOBAL:+ }$([ "$ALLOW_GLOBAL" = 1 ] && echo "(+ global-only: $GLOBAL_ONLY_AGENTS)")"
 
 # ── install (or reuse) ──────────────────────────────────────────────────────
-if [ "$REFRESH" = 0 ] && [ -f "$MANIFEST" ] && [ -d "$PREFIX/node_modules" ]; then
+if [ "${OAC_VERIFY_FRESH:-0}" != "1" ] && [ "$REFRESH" = 0 ] && [ -f "$MANIFEST" ] && [ -d "$PREFIX/node_modules" ]; then
   say "installed already — reusing (no network)"
   INSTALLED=1
 else
@@ -171,12 +176,23 @@ else
   fi
   PKGS=("@opencode/cli@$OC_PIN")
   for id in $WANT; do
+    # `opencode` is the TUI binary already installed as @opencode/cli; it is also the
+    # `opencode acp` agent in the matrix, so it needs no second npm package.
+    [ "$id" = "opencode" ] && continue
     # Global-only agents have no private package; they are reported below and wrapped by
     # verify-run.sh only when OAC_VERIFY_ALLOW_GLOBAL=1. Do not fail the provision on them.
     case " $GLOBAL_ONLY_AGENTS " in *" $id "*) continue ;; esac
     pkg="$(package_for "$id")"
     [ -n "$pkg" ] || die "unknown agent '$id' (private ones: $PRIVATE_AGENTS)"
-    PKGS+=("$pkg@$(resolve_version "$pkg")")
+    version="$(resolve_version "$pkg")"
+    # Copilot 1.0.128 ships a native darwin-x64 image that aborts under macOS's
+    # 4GB thread-local limit on Intel/Rosetta hosts in this harness. 1.0.127 is the last
+    # verified working build; keep the override explicit and local to that package.
+    if [ "$id" = "copilot" ] && [ "$version" = "1.0.128" ]; then
+      say "copilot 1.0.128 native binary is incompatible with this macOS runner; using 1.0.127"
+      version="1.0.127"
+    fi
+    PKGS+=("$pkg@$version")
   done
   say "packages ${PKGS[*]}"
   # `--prefix` installs HERE, not globally; the npm *cache* is shared so a refresh is cheap.
@@ -229,6 +245,7 @@ fi
 # ── the three with a self-updating installer ────────────────────────────────
 # Run only when the prefix is fresh (or the agent was just added), so a cached run does no network.
 for id in $WANT_INSTALLERS; do
+  case " $WANT " in *" $id "*) ;; *) continue ;; esac
   case "$id" in
     kimi)
       [ -x "$PREFIX/kimi/bin/kimi" ] && { say "kimi already installed"; continue; }

@@ -71,7 +71,7 @@ const argOf = (name) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 const onlyTui = argOf('tui')?.split(',');
-const onlyAgents = argOf('agents')?.split(',');
+const onlyAgents = argOf('agents')?.split(/[\s,]+/).filter(Boolean);
 /** `--service`: one service holding TWO real agents at once, instead of one bridge per cell. */
 const serviceMode = args.includes('--service');
 
@@ -710,11 +710,15 @@ const tuis = discoverTuis().filter((t) => !onlyTui || onlyTui.includes(t.version
 // `OAC_VERIFY_BIN` is the run's wrapper directory: a wrapper there means a private install.
 const verifyBin = process.env.OAC_VERIFY_BIN;
 const allowGlobal = process.env.OAC_VERIFY_ALLOW_GLOBAL === '1';
-const binName = (id) => (id === 'kiro' ? 'kiro-cli' : id);
+const binName = (id) => (id === 'kiro' ? 'kiro-cli' : id === 'qoder' ? 'qoderclicn' : id);
 const privateAvailable = (id) => Boolean(verifyBin && existsSync(join(verifyBin, binName(id))));
 const agents = discoverAgents()
   .filter((a) => !onlyAgents || onlyAgents.includes(a.id))
   .filter((a) => !verifyBin || privateAvailable(a.id) || allowGlobal);
+// `opencode` and `pi` are assembled per TUI below rather than coming from `discoverAgents()`;
+// apply the same explicit `--agents` selection to them, otherwise a single-agent run would
+// silently execute two extra cells (and the fresh runner's expected-count check would fail).
+const hardcodedSelected = (id) => !onlyAgents || onlyAgents.includes(id);
 if (verifyBin) {
   for (const id of ['hermes', 'kiro']) {
     if (!privateAvailable(id) && !allowGlobal) {
@@ -767,12 +771,12 @@ for (const tui of tuis) {
   // the whole point of testing it here rather than once. `command` is resolved lazily so a
   // version that cannot serve ACP reports as its own cell instead of poisoning the list.
   const agentsForRow = [
-    { id: 'opencode', command: [tui.bin, 'acp'] },
+    ...(hardcodedSelected('opencode') ? [{ id: 'opencode', command: [tui.bin, 'acp'] }] : []),
     // pi + pi-acp: spawns `pi --mode rpc` and bridges it to ACP. Two settings in
     // `~/.pi/agent/settings.json` decide whether a cell means anything — `quietStartup: true`
     // (otherwise the first turn's text is pi's startup banner, not the model's answer) and
     // `defaultProvider`/`defaultModel` as separate fields (see docs/AGENT-CAPABILITIES.md §2.7).
-    { id: 'pi', command: ['pi-acp'] },
+    ...(hardcodedSelected('pi') ? [{ id: 'pi', command: ['pi-acp'] }] : []),
     ...agents,
   ];
   for (const agent of agentsForRow) {

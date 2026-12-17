@@ -1,0 +1,18 @@
+{
+  "security": { "auth": { "selectedType": "qoder-pat" } },
+  "providers": {
+    "deepseek": {
+      "baseUrl": "{{OPENAI_BASE_URL}}/v1",
+      "apiKey": "{{OPENAI_API_KEY}}",
+      "type": "openai-compatible",
+      "protocol": "openai",
+      "authType": "bearer",
+      "displayName": "{{QODER_MODEL}}",
+      "model": "{{QODER_MODEL}}",
+      "models": [
+        { "model": "{{QODER_MODEL}}", "displayName": "{{QODER_MODEL}}", "maxInputTokens": 1000000 }
+      ]
+    }
+  },
+  "model": { "name": "deepseek/{{QODER_MODEL}}" }
+}

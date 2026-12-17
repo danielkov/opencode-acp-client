@@ -1,0 +1,5 @@
+{
+  "session": { "verbosity": "high" },
+  "model": "{{OPENCODE_MODEL}}",
+  "provider": { "{{OPENCODE_PROVIDER}}": { "baseURL": "{{OPENAI_BASE_URL}}", "apiKey": "{{OPENAI_API_KEY}}" } }
+}
