@@ -157,7 +157,8 @@ CI 需要：node、pnpm、`tmux` 与 `bash`（真 TUI 验收在 bash 登录 shel
 GitHub release atom feed，与 `.github/agent-release-seen.json` 比较稳定 tag，只对 tag 发生变化的
 agent（或手动指定的 agent）运行真实 agent matrix。provider profile 使用 DeepSeek 官方 OpenAI
 兼容 API，密钥来自仓库 secret `DEEPSEEK_API_KEY`，不存入仓库。Qoder 通过其公开的 CN 版本
-manifest 监控；剩余没有受支持公开 release feed 的 `agy`、`kiro` 支持手动触发，不做自动 tag 检测。
+manifest 监控；它的 BYOK 验证还需要 Qoder 账号身份（可选 secret `QODER_PERSONAL_ACCESS_TOKEN`）。
+剩余没有受支持公开 release feed 的 `agy`、`kiro` 支持手动触发，不做自动 tag 检测。
 
 ## 这个门控**不**覆盖什么
 
