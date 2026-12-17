@@ -83,3 +83,11 @@ describe('a pairing link signs a browser in past the first request', () => {
   });
 });
 
+
+describe('durable web auth for opencode Web UI session URLs', () => {
+  it('keeps the session cookie for 400 days, like opencode', () => {
+    const header = authCookieHeader(request(), 'abc');
+    expect(header).toContain('Max-Age=34560000');
+    expect(header).toContain('Path=/');
+  });
+});

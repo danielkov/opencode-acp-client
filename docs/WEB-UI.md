@@ -175,6 +175,15 @@ So this feature brings a password with it:
 - **Scope: `/api/*` only.** Static assets stay public, exactly as they are on a real server, so the
   page can paint its sign-in screen. Nothing in an asset is a secret.
 
+- **opencode v2.1-v2.6 pairing endpoints.** `POST /api/pair` issues a short-lived single-use code;
+  `GET /auth/connect/:code` answers a browser with `302` to `/#pair=<code>` plus the bridge cookie
+  (legacy v2.x UI ignores the hash and uses the cookie) and answers `Accept: application/json`
+  with `{token}` (v2.6 Rune stores it and sends it as the Basic password).
+- **Durable cookies.** The browser session cookie lasts 400 days and is minted whenever an accepted
+  Basic/pairing credential reaches an API call. A 401 without a presented cookie never clears a
+  cookie belonging to another tab. This keeps reloaded `/server/<base64(server)>/session/<id>`
+  URLs authenticated, matching native opencode.
+
 ### 4.3 The bridge's own clients
 
 The TUI and the desktop **do not send credentials** — they connect over loopback and were verified

@@ -220,7 +220,11 @@ export function cookieMatches(request: http.IncomingMessage, secret: string): bo
 /** `Set-Cookie` for a request that just proved it holds the token. */
 export function authCookieHeader(request: http.IncomingMessage, token: string): string {
   const secure = request.headers['x-forwarded-proto'] === 'https' || Boolean((request.socket as { encrypted?: boolean }).encrypted);
-  return `${AUTH_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${secure ? '; Secure' : ''}`;
+  // Match upstream's 400-day session lifetime. The old one-day cookie made a
+  // session URL (for example /server/<server>/session/<id>) fail on the next
+  // day's refresh even though the pairing link was still valid; a Secure flag
+  // is only an attribute, so the browser keeps sending this cookie over HTTPS.
+  return `${AUTH_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000${secure ? '; Secure' : ''}`;
 }
 
 /** The token returned by GET /auth/connect/:code (a stable session credential, not the raw password). */

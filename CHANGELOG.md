@@ -133,6 +133,7 @@ the helper. Normal service/TUI stay native.
 
 ## v0.4.0-rc.0 — 2026-12-15
 
+- **Web UI session URLs survive refresh on opencode v2.1–v2.6.** Static pages stay public (API remains password-gated), the bridge cookie lasts 400 days and is minted from any accepted Basic/pairing credential, a cookie-less 401 no longer clears another tab's cookie, and `/server/<base64>/session/<id>` reloads stay authenticated.
 - **The new Rust CLI's feature-flag probe gets the spec shape.** `GET /api/experimental/flag`
   answers `{location,data:{full_codemode:false,mcp_apps:false}}` instead of the unknown-route
   `[]`; the new CLI no longer logs an unhandled route, and Code Mode/MCP Apps are not advertised

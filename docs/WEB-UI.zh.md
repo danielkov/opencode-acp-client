@@ -130,6 +130,13 @@ agent 的执行权交给任何能连上端口的东西** —— 比 desktop 的�
 - **范围：只到 `/api/*`。** 静态资源保持公开，和真实服务器一样，这样页面能先把登录界面画出来。资源里没有
   任何秘密。
 
+- **opencode v2.1-v2.6 配对接口。** `POST /api/pair` 发短期一次性 code；`GET /auth/connect/:code`
+  对浏览器返回 `302` 到 `/#pair=<code>` 并带 cookie（旧版忽略 hash，直接用 cookie），对
+  `Accept: application/json` 返回 `{token}`（v2.6 Rune 存下并作为 Basic 密码发送）。
+- **持久 cookie。** 浏览器 cookie 有效期 400 天；任何有效的 Basic/配对凭证打到 API 时都会补发
+  cookie；未携带 cookie 的 401 不再删除其它标签页的有效 cookie。刷新
+  `/server/<base64(server)>/session/<id>` 因此保持登录，与原生 opencode 一致。
+
 ### 4.3 桥自己的客户端
 
 TUI 和 desktop **不带凭证** —— 它们走 loopback，而且是那么验证的。要求它们出示密码会破坏每一个现有部署。

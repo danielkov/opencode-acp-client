@@ -106,6 +106,7 @@
 
 ## v0.4.0-rc.0 — 2026-12-15
 
+- **Web UI 会话 URL 刷新保持登录（兼容 opencode v2.1–v2.6）。** 静态页面公开（API 仍受密码保护），桥 cookie 有效期 400 天并由有效 Basic/配对凭证补发，未带 cookie 的 401 不再清掉其它标签页的 cookie，`/server/<base64>/session/<id>` 刷新后保持登录。
 - **新 Rust CLI 的 feature-flag 探测返回规范形状。** `GET /api/experimental/flag` 返回
   `{location,data:{full_codemode:false,mcp_apps:false}}`，不再落到未知路由的 `[]`；新 Rust CLI
   不再记录 unhandled route，Code Mode/MCP Apps 在具备 ACP 后端实现前不会被宣告为可用。
