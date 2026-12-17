@@ -1,6 +1,6 @@
 {
   "name": "opencode-acp-client",
-  "version": "0.4.0-alpha.0",
+  "version": "0.4.0-rc.0",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -59,7 +59,10 @@
     "verify:provision": "bash scripts/verify-provision.sh",
     "verify:private": "bash scripts/verify-run.sh",
     "verify:all": "bash scripts/verify-all.sh",
-    "e2e:acp-v2": "bash scripts/e2e-acp-v2-tui.sh"
+    "e2e:acp-v2": "bash scripts/e2e-acp-v2-tui.sh",
+    "verify:fresh": "bash scripts/verify-fresh.sh",
+    "verify:real": "bash scripts/verify-real-agents.sh",
+    "watch:agents": "bash scripts/check-agent-releases.sh all"
   },
   "engines": {
     "node": ">=20"

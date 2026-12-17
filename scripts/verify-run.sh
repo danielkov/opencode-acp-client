@@ -55,15 +55,17 @@ CACHE="$(posix_path "${OAC_VERIFY_CACHE:-$HOME/.cache/oac-verify}")"
 #     OAC_VERIFY_INSTALLER_AGENTS=kimi,agy,qoder,kiro,hermes bash scripts/verify-run.sh matrix
 # A private run skips an installer agent that was not provisioned, unless the caller explicitly
 # opts into the machine's own CLI with OAC_VERIFY_ALLOW_GLOBAL=1.
-WANT="${OAC_VERIFY_AGENTS:-claude codex qwen dsh gemini copilot pi}"
-INSTALLERS="${OAC_VERIFY_INSTALLER_AGENTS:-}"
+WANT="${OAC_VERIFY_AGENTS:-claude codex qwen dsh gemini copilot pi kimi agy qoder kiro hermes}"
+INSTALLERS="${OAC_VERIFY_INSTALLER_AGENTS:-kimi agy qoder kiro hermes}"
 INSTALLERS="${INSTALLERS//,/ }"
 WANT="${WANT//,/ }"
 # ★ The installer agents must be wrapped like the npm ones, or the matrix's bare command falls
 # through to the machine's PATH. The cache key already names them separately, so adding them to
 # WANT here does not change the key (the next line de-duplicates both lists).
 for id in $INSTALLERS; do
-  case " $WANT " in *" $id "*) ;; *) WANT="$WANT $id" ;; esac
+  # Only include installer agents that were explicitly requested. A fresh single-agent run
+  # must not silently add agy/kimi/hermes and turn into a multi-agent (or BLOCKED) run.
+  case " $WANT " in *" $id "*) ;; *) if [ -z "${OAC_VERIFY_AGENTS:-}" ]; then WANT="$WANT $id"; fi ;; esac
 done
 GLOBAL_ONLY="qoder kimi agy hermes kiro"
 ALLOW_GLOBAL="${OAC_VERIFY_ALLOW_GLOBAL:-0}"
@@ -87,6 +89,7 @@ ARCH="$(node -p 'process.arch')"
 # log said `opencode 2.4.1`; the isolation check only compared PATHS, so it printed
 # "✓ opencode → the provisioned binary" for a wrapper pointing at the wrong prefix.
 OC_VERSION="${OAC_VERIFY_OPENCODE_VERSION:-2.4.1}"
+[ "${OAC_VERIFY_FRESH:-0}" = "1" ] && OC_VERSION="${OAC_VERIFY_OPENCODE_VERSION:-latest}"
 AGENT_KEY="$(printf '%s %s' "$WANT" "$INSTALLERS" | tr ' ' '\n' | sort -u | tr '\n' '-' | sed 's/-$//')"
 PREFIX="$CACHE/prefix-$PLATFORM-$ARCH-node$NODE_MAJOR-oc$OC_VERSION-$AGENT_KEY"
 [ -d "$PREFIX/node_modules" ] || die "not provisioned: $PREFIX
@@ -142,6 +145,8 @@ agent_cmd() {
 
 PRIVATE_NAMES="oc-acp-client opencode"
 for id in $WANT; do
+  # `opencode` is also a matrix agent id, but its wrapper is installed above as the TUI binary.
+  [ "$id" = "opencode" ] && continue
   cmd="$(agent_cmd "$id")"
   if [ -z "$cmd" ]; then
     # A globally-installed agent the user opted into: wrapped only if the flag allows it.
@@ -358,7 +363,7 @@ case "$SUITE" in
     fi ;;
   capabilities) bash "$ROOT/scripts/e2e-capabilities.sh" || SUITE_STATUS=$? ;;
   smoke)        bash "$ROOT/scripts/e2e-smoke.sh" || SUITE_STATUS=$? ;;
-  matrix)       node "$ROOT/scripts/e2e-matrix-real.mjs" || SUITE_STATUS=$? ;;
+  matrix)       node "$ROOT/scripts/e2e-matrix-real.mjs" --agents "$WANT" || SUITE_STATUS=$? ;;
   agents)       bash "$ROOT/scripts/e2e-agent-matrix.sh" || SUITE_STATUS=$? ;;
   *) die "unknown suite '$SUITE' (gate|capabilities|smoke|matrix|agents)" ;;
 esac

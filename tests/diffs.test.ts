@@ -63,6 +63,20 @@ describe('unifiedDiff', () => {
   it('returns undefined when oldText and newText are identical', () => {
     expect(unifiedDiff('a.ts', 'same\n', 'same\n')).toBeUndefined();
   });
+
+  it('produces minimal hunks for sparse edits across large files (>200k LCS cells)', () => {
+    const oldLines = Array.from({ length: 900 }, (_, i) => `const line${i + 1} = ${i + 1};`);
+    const newLines = [...oldLines];
+    newLines[19] = 'const line20 = "updated-top";';
+    newLines[879] = 'const line880 = "updated-bottom";';
+
+    const result = unifiedDiff('src/store.ts', oldLines.join('\n'), newLines.join('\n'));
+    expect(result).toBeDefined();
+    expect(result!.additions).toBe(2);
+    expect(result!.deletions).toBe(2);
+    const hunks = result!.patch.match(/^@@ -\d+,\d+ \+\d+,\d+ @@$/gm);
+    expect(hunks).toEqual(['@@ -17,7 +17,7 @@', '@@ -877,7 +877,7 @@']);
+  });
 });
 
 describe('synthesizeMetadataFiles', () => {
@@ -93,6 +107,43 @@ describe('synthesizeMetadataFiles', () => {
     expect(files![0]!.patch).toContain('--- a/src/index.ts');
     expect(files![0]!.patch).toContain('-const a = 1;');
     expect(files![0]!.patch).toContain('+const a = 2;');
+  });
+
+  it('synthesizes compact hunks for large-file ACP diff blocks with replacements, insertions, and deletions', () => {
+    const oldLines = Array.from({ length: 900 }, (_, i) => `export const item${i + 1} = ${i + 1};`);
+    const newLines = [...oldLines];
+    // Replacement near top (index 9 -> line 10)
+    newLines[9] = 'export const item10 = "ten";';
+    // Insertion in middle (after line 450)
+    newLines.splice(450, 0, 'export const inserted = true;');
+    // Deletion near bottom (was line 890, shifted by +1 from insertion)
+    newLines.splice(890, 1);
+
+    const files = synthesizeMetadataFiles({
+      update: update({
+        content: [
+          {
+            type: 'diff',
+            path: '/repo/proj/src/workbenchStore.ts',
+            oldText: `${oldLines.join('\n')}\n`,
+            newText: `${newLines.join('\n')}\n`,
+          },
+        ],
+      }),
+      toolName: 'edit',
+      directory: '/repo/proj',
+    });
+
+    expect(files).toHaveLength(1);
+    expect(files![0]).toMatchObject({
+      type: 'update',
+      relativePath: 'src/workbenchStore.ts',
+      additions: 2,
+      deletions: 2,
+    });
+    const hunks = files![0]!.patch.match(/^@@ -\d+,\d+ \+\d+,\d+ @@$/gm);
+    expect(hunks).toHaveLength(3);
+    expect(files![0]!.patch).toContain('-export const item10 = 10;\n+export const item10 = "ten";');
   });
 
   it('marks ACP diff blocks with null or omitted oldText as add, and delete kind as delete', () => {

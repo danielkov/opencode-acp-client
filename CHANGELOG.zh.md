@@ -8,7 +8,7 @@
 ---
 ---
 
-## 未发布
+## v0.4.0-rc.0 — 2026-12-15
 
 - **ACP v2（Preview）作为 v1 的 opt-in 同时支持。** `--acp-v2`（或
   `OPENCODE_ACP_CLIENT_ACP_V2=1`）协商 v2；v1 仍是默认且保持不变。v2 支持

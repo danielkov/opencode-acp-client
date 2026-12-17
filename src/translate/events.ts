@@ -745,6 +745,9 @@ export class AcpTranslator {
         // backend that never sends it leaves the directory basename in place.
         const title = typeof update['title'] === 'string' ? update['title'].trim() : '';
         if (!title || title === record.session.title) return;
+        // A user rename is an explicit choice and outranks later agent updates (including a
+        // session/list refresh), so it is never overwritten back to an old agent title.
+        if (record.titleFromUser) return;
         record.session.title = title;
         // Marks the title as the agent's: the derived fallback must never replace
         // it, and a later `session/list` lookup may refine it.

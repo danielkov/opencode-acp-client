@@ -314,7 +314,8 @@ answers `only Copilot Fusion mode is available on your plan`, while the variable
 GitHub login.
 
 The four variables come from the environment the matrix is launched with, so **no credential lives
-in the script**.
+in the script**. The real-agent TUI acceptance uses `bash -lic` and sources `~/.bashrc`; those
+exports belong in the bash startup files (or need to be exported in the caller's environment).
 
 **Measured**: covered by `e2e:matrix`, end-to-end PASS.
 

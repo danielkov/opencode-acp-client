@@ -1,0 +1,166 @@
+name: agent release
+
+# Monitor upstream releases for the 10 supported real ACP agents (kiro, agy, gemini are out of scope). A new stable tag triggers the same
+# fresh private matrix used by the local wrapper, for that agent only. The matrix uses the
+# repository secrets provider profile; no credential is committed or printed.
+#
+# The resolver compares each agent project's releases feed with a small committed state file.
+# This is a scheduled relay because GitHub's `release` event cannot cross repositories.
+
+on:
+  schedule:
+    - cron: '37 6 * * *'
+  workflow_dispatch:
+    inputs:
+      agent:
+        description: 'agent to verify (claude,codex,qwen,dsh,copilot,pi,kimi,qoder,hermes,opencode,all)'
+        required: false
+        default: 'all'
+      force:
+        description: 'run even when no new upstream tag was detected'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: agent-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve changed agents
+        id: select
+        shell: bash
+        env:
+          AGENT_INPUT: ${{ github.event.inputs.agent || 'all' }}
+          FORCE_INPUT: ${{ github.event.inputs.force || false }}
+        run: |
+          set -euo pipefail
+          ALL="claude codex qwen dsh copilot pi kimi qoder hermes opencode"
+          python3 - "$AGENT_INPUT" "$FORCE_INPUT" "$ALL" <<'PY'
+          import json, os, subprocess, sys
+          agent_input, force, all_agents = sys.argv[1], sys.argv[2] == 'true', sys.argv[3].split()
+          if agent_input == 'all':
+              agents = all_agents
+          elif agent_input in all_agents:
+              agents = [agent_input]
+          else:
+              raise SystemExit(f'unknown agent: {agent_input}')
+          state_file = '.github/agent-release-seen.json'
+          state = json.load(open(state_file)) if os.path.exists(state_file) else {}
+          selected = []
+          for agent in agents:
+              run = subprocess.run(['bash', 'scripts/check-agent-releases.sh', agent], capture_output=True, text=True)
+              tag = run.stdout.strip() if run.returncode == 0 else ''
+              if agent_input != 'all' or force or (tag and tag != state.get(agent)):
+                  selected.append({'agent': agent, 'tag': tag})
+          matrix=json.dumps({'include': selected})
+          print('matrix=' + matrix)
+          open(os.environ['GITHUB_OUTPUT'], 'a').write('matrix=' + matrix + '\n')
+          PY
+
+  real-agent:
+    needs: select
+    if: fromJSON(needs.select.outputs.matrix).include != null && length(fromJSON(needs.select.outputs.matrix).include) > 0
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Configure DeepSeek provider secrets
+        shell: bash
+        env:
+          OPENAI_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.DEEPSEEK_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "${OPENAI_API_KEY:-}" ] || { echo 'DEEPSEEK_API_KEY secret is not configured' >&2; exit 1; }
+          umask 077
+          mkdir -p scripts/local
+          {
+            printf 'OPENAI_BASE_URL=https://api.deepseek.com\n'
+            printf "OPENAI_API_KEY='%s'\n" "$OPENAI_API_KEY"
+            printf 'DEEPSEEK_API_KEY=${OPENAI_API_KEY}\n'
+            printf 'ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic\n'
+            printf 'ANTHROPIC_AUTH_TOKEN=${OPENAI_API_KEY}\n'
+            printf 'ANTHROPIC_API_KEY=${OPENAI_API_KEY}\n'
+            printf 'DEEPSEEK_MODEL=deepseek-flash\n'
+            printf 'OPENCODE_PROVIDER=deepseek\n'
+            printf 'OPENCODE_MODEL=deepseek/deepseek-flash\n'
+            printf 'CODEX_PROVIDER=deepseek\n'
+            printf 'CODEX_MODEL=deepseek-flash\n'
+            printf 'PI_PROVIDER=deepseek\n'
+            printf 'PI_MODEL=deepseek-flash\n'
+            printf 'KIMI_MODEL=deepseek-flash\n'
+            printf 'QODER_MODEL=deepseek-flash\n'
+            printf 'HERMES_MODEL=deepseek-flash\n'
+            printf 'GEMINI_MODEL=deepseek-flash\n'
+            printf 'AGY_MODEL=deepseek-flash\n'
+            printf 'COPILOT_PROVIDER_BASE_URL=https://api.deepseek.com/v1\n'
+            printf 'COPILOT_PROVIDER_TYPE=openai\n'
+            printf 'COPILOT_PROVIDER_API_KEY=${OPENAI_API_KEY}\n'
+            printf 'COPILOT_MODEL=deepseek-flash\n'
+          } > scripts/local/agents.env
+      - name: Run real agent matrix for ${{ matrix.agent }}
+        env:
+          AGENT: ${{ matrix.agent }}
+          QODER_PERSONAL_ACCESS_TOKEN: ${{ secrets.QODER_PERSONAL_ACCESS_TOKEN }}
+        run: bash scripts/verify-real-agents.sh "$AGENT"
+      - name: Keep matrix evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-agent-${{ matrix.agent }}
+          path: .artifacts/matrix-real/
+          if-no-files-found: ignore
+
+  mark-seen:
+    needs: real-agent
+    if: success()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record verified agent releases
+        shell: bash
+        env:
+          MATRIX: ${{ needs.select.outputs.matrix }}
+        run: |
+          set -euo pipefail
+          node - "$MATRIX" <<'NODE'
+          const fs=require('node:fs');
+          const file='.github/agent-release-seen.json';
+          const state=JSON.parse(fs.readFileSync(file,'utf8'));
+          for (const item of JSON.parse(process.argv[2]).include ?? []) {
+            const agent=item.agent;
+            const tag=require('node:child_process').execFileSync('bash',['scripts/check-agent-releases.sh',agent],{encoding:'utf8'}).trim();
+            if (tag) state[agent]=tag;
+          }
+          fs.writeFileSync(file, JSON.stringify(state,null,2)+'\n');
+          NODE
+          if git diff --quiet -- .github/agent-release-seen.json; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .github/agent-release-seen.json
+          git commit -m 'chore(ci): record verified agent releases'
+          git push

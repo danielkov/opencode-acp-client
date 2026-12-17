@@ -157,6 +157,11 @@ npm publish --registry https://registry.npmjs.org \
 
 # 4. 推代码和 tag（--follow-tags 只推 annotated tag）
 git push --follow-tags
+
+# 5. 创建 GitHub Release 页面。预发布版加 --prerelease；tag 已存在时 target 写 main
+#    （把 tag 的 SHA 传给 target_commitish 会被 GitHub 拒绝）。
+gh release create v<version> --target main \
+  --title "v<version> — ..." --notes-file /tmp/release-notes.md --prerelease
 ```
 
 **npm 那边有几点是必须的**：
@@ -166,8 +171,9 @@ git push --follow-tags
   普通 token 能通过 `whoami`，但发布会被拒 —— 两者不是一回事。
 - 发布后会先出现一个 `0.0.0-stage` 占位版本（npm 的暂存发布），约 **2 分钟**后自动变成真正的版本。
   这期间 `npm view <pkg> version` 看到占位版本不是故障。
-- 预发布版用 `npm publish --tag next`，这样它**不会**抢走 `latest`；
-  否则别人一个 `npm install -g <pkg>` 就会装到测试版。
+- 预发布版先按 `npm publish --tag next` 发布。如果这个预发布版就是当前推荐的版本线（例如
+  `0.4.0-rc.0`），再显式提升：`npm dist-tag add <pkg>@<version> latest`，并在 GitHub Release
+  notes 里说明；否则 `latest` 留在上一个稳定版本，`npm install -g <pkg>` 会装到旧版本。
 
 **验证发版成功**（三处都指向同一个版本）：
 
@@ -306,6 +312,21 @@ Linux 这一轮不是走形式：它抓出了四处 macOS 假设——默认 `ds
 镜像保持可构建，因为只有它会抓到这类问题。
 
 ---
+
+### 全新 13-agent 验证
+
+```bash
+bash scripts/verify-fresh.sh
+```
+
+每次调用都会创建全新的 run 目录，在其中安装最新版 `@opencode/cli` 和 13 个真实 agent，并为每个
+agent 建立独立的 HOME/XDG/config。它不会复用机器上全局的 `oc-acp-client`、`opencode`、agent
+二进制或登录状态；矩阵中的 `BLOCKED` 也会判失败，目标必须是 13/13 PASS。
+
+全新验证器是 bash 入口，只从被 git 忽略的本地 env 文件读取 provider 配置，不依赖操作者机器上的 zshrc/bashrc。默认测试 profile 使用 DeepSeek 官方 OpenAI 兼容 API（`https://api.deepseek.com`，模型 `deepseek-flash`）；`scripts/configs/deepseek.env` 是不含密钥的占位模板。单 agent 或逗号分隔子集可用 `bash scripts/verify-real-agents.sh claude` / `bash scripts/verify-real-agents.sh claude,codex`，默认 `all` 运行全部 13 个。真实 provider 配置只放在被 git 忽略的 `scripts/local/agents.env`；仓库里的 `scripts/configs/`
+模板只有占位符。Windows 入口是 `scripts/verify-fresh.ps1`。
+
+使用 DeepSeek 官方 profile 跑真实 agent 时，`codex` 必须设 `wire_api = "responses"`，`qwen` 需要在 `~/.qwen/settings.json` 配 `openai` provider，`qoder` 还需要把其本地账号身份放在被忽略的 `scripts/local/configs/qoder/auth/` 中（配合 DeepSeek BYOK provider）。`dsh` 使用独立 `DSH_HOME`，走随包自带的 `deepseek-official` profile 而不是操作者机器上的 profile。Gemini/Antigravity 使用 Gemini 协议，而 DeepSeek 官方 API 不提供该协议；Kiro 需要自己的 AWS 登录，所以这三者仅靠配置无法切到 `https://api.deepseek.com`，属于 agent 侧前置条件。因此完整的 DeepSeek 运行会把这三格报告为 agent 侧的 BLOCKED/FAIL；全新验证器要求其余单元格全部 PASS。
 
 ## 三平台验证，但不碰你自己的安装
 

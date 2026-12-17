@@ -142,6 +142,16 @@ export interface SessionRecord {
    */
   interruptRequested?: boolean;
   /**
+   * A pending local revert boundary accepted only for opencode v2.6's early-interrupt
+   * "take the prompt back" flow (no assistant answer yet). It lets the TUI restore the
+   * composer and removes that unanswered user row from the bridge's projection without
+   * pretending ACP supports general undo/fork semantics.
+   */
+  earlyRevertBoundary?: { messageID: string; at: number };
+  /** Timestamp of the latest interrupt; used to distinguish the new early-interrupt flow. */
+  lastInterruptAt?: number;
+
+  /**
    * The model this session is on. Reported in `session.step.started` so the
    * client's assistant row carries one — the sidebar's context meter looks it up
    * by providerID/modelID and gives up without it.

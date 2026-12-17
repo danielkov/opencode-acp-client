@@ -30,7 +30,8 @@ export interface DiffResult {
 export type MetadataFileSource = 0 | 1 | 2 | 3;
 
 const CONTEXT_LINES = 3;
-const MAX_LCS_CELLS = 200_000;
+// Bound worst-case O(ND) Myers search on massive whole-file rewrites (>~8k changed lines).
+const MAX_MYERS_D = 4096;
 
 export const PATH_KEYS = ['path', 'file_path', 'filepath', 'filename'] as const;
 const EDIT_PAIR_KEYS: ReadonlyArray<readonly [oldKey: string, newKey: string]> = [
@@ -68,73 +69,202 @@ interface DiffOp {
   newIdx: number;
 }
 
-function computeLineOps(oldLines: readonly string[], newLines: readonly string[]): DiffOp[] {
-  let prefix = 0;
-  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
-    prefix++;
-  }
-  let suffix = 0;
-  while (
-    suffix < oldLines.length - prefix &&
-    suffix < newLines.length - prefix &&
-    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
-  ) {
-    suffix++;
-  }
+interface MiddleSnake {
+  xStart: number;
+  yStart: number;
+  xEnd: number;
+  yEnd: number;
+}
 
-  const ops: DiffOp[] = [];
-  for (let i = 0; i < prefix; i++) {
-    ops.push({ kind: 'equal', line: oldLines[i]!, oldIdx: i, newIdx: i });
-  }
+interface MyersWorkspace {
+  oldIds: Int32Array;
+  newIds: Int32Array;
+  vf: Int32Array;
+  vb: Int32Array;
+}
 
-  const midOld = oldLines.slice(prefix, oldLines.length - suffix);
-  const midNew = newLines.slice(prefix, newLines.length - suffix);
-  const m = midOld.length;
-  const n = midNew.length;
+/** Map unique line strings to dense integer IDs so Myers inner loops compare ints. */
+function internLines(
+  oldLines: readonly string[],
+  newLines: readonly string[],
+): { oldIds: Int32Array; newIds: Int32Array } {
+  const ids = new Map<string, number>();
+  let nextId = 0;
+  const encode = (lines: readonly string[]): Int32Array => {
+    const out = new Int32Array(lines.length);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      let id = ids.get(line);
+      if (id === undefined) {
+        id = nextId++;
+        ids.set(line, id);
+      }
+      out[i] = id;
+    }
+    return out;
+  };
+  return { oldIds: encode(oldLines), newIds: encode(newLines) };
+}
 
-  if (m > 0 || n > 0) {
-    if (m * n <= MAX_LCS_CELLS) {
-      const stride = n + 1;
-      const dp = new Uint32Array((m + 1) * stride);
-      for (let i = m - 1; i >= 0; i--) {
-        for (let j = n - 1; j >= 0; j--) {
-          dp[i * stride + j] =
-            midOld[i] === midNew[j]
-              ? 1 + dp[(i + 1) * stride + j + 1]!
-              : Math.max(dp[(i + 1) * stride + j]!, dp[i * stride + j + 1]!);
+/**
+ * Find the middle snake of an optimal edit script for `oldIds[aStart..aStart+m)` vs
+ * `newIds[bStart..bStart+n)` using Myers' linear-space bidirectional search.
+ * Returns `undefined` when edit distance exceeds `2 * MAX_MYERS_D`.
+ */
+function findMiddleSnake(
+  ws: MyersWorkspace,
+  aStart: number,
+  m: number,
+  bStart: number,
+  n: number,
+): MiddleSnake | undefined {
+  const { oldIds, newIds, vf, vb } = ws;
+  const delta = m - n;
+  const odd = (delta & 1) !== 0;
+  const limit = Math.min(Math.ceil((m + n) / 2), MAX_MYERS_D);
+  const offset = limit + 1;
+  vf[offset + 1] = 0;
+  vb[offset - 1] = m;
+
+  for (let d = 0; d <= limit; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      let x =
+        k === -d || (k !== d && vf[offset + k - 1]! < vf[offset + k + 1]!)
+          ? vf[offset + k + 1]!
+          : vf[offset + k - 1]! + 1;
+      const xStart = x;
+      let y = x - k;
+      const yStart = y;
+      while (x < m && y < n && oldIds[aStart + x] === newIds[bStart + y]) {
+        x++;
+        y++;
+      }
+      vf[offset + k] = x;
+      if (odd) {
+        const backDiag = k - delta;
+        if (backDiag >= -(d - 1) && backDiag <= d - 1 && x >= vb[offset + backDiag]!) {
+          return { xStart, yStart, xEnd: x, yEnd: y };
         }
       }
-      let i = 0;
-      let j = 0;
-      while (i < m || j < n) {
-        if (i < m && j < n && midOld[i] === midNew[j]) {
-          ops.push({ kind: 'equal', line: midOld[i]!, oldIdx: prefix + i, newIdx: prefix + j });
-          i++;
-          j++;
-        } else if (i < m && (j === n || dp[(i + 1) * stride + j]! >= dp[i * stride + j + 1]!)) {
-          ops.push({ kind: 'delete', line: midOld[i]!, oldIdx: prefix + i, newIdx: prefix + j });
-          i++;
-        } else {
-          ops.push({ kind: 'insert', line: midNew[j]!, oldIdx: prefix + i, newIdx: prefix + j });
-          j++;
+    }
+
+    for (let backDiag = d; backDiag >= -d; backDiag -= 2) {
+      let x =
+        backDiag === d || (backDiag !== -d && vb[offset + backDiag - 1]! < vb[offset + backDiag + 1]!)
+          ? vb[offset + backDiag - 1]!
+          : vb[offset + backDiag + 1]! - 1;
+      const xEnd = x;
+      let y = x - (backDiag + delta);
+      const yEnd = y;
+      while (x > 0 && y > 0 && oldIds[aStart + x - 1] === newIds[bStart + y - 1]) {
+        x--;
+        y--;
+      }
+      vb[offset + backDiag] = x;
+      if (!odd) {
+        const k = backDiag + delta;
+        if (k >= -d && k <= d && vf[offset + k]! >= x) {
+          return { xStart: x, yStart: y, xEnd, yEnd };
         }
-      }
-    } else {
-      for (let i = 0; i < m; i++) {
-        ops.push({ kind: 'delete', line: midOld[i]!, oldIdx: prefix + i, newIdx: prefix });
-      }
-      for (let j = 0; j < n; j++) {
-        ops.push({ kind: 'insert', line: midNew[j]!, oldIdx: prefix + m, newIdx: prefix + j });
       }
     }
   }
 
-  for (let k = 0; k < suffix; k++) {
-    const oi = oldLines.length - suffix + k;
-    const ni = newLines.length - suffix + k;
-    ops.push({ kind: 'equal', line: oldLines[oi]!, oldIdx: oi, newIdx: ni });
+  return undefined;
+}
+
+/** Canonicalize each contiguous run of edits so deletions precede insertions (`-` before `+`). */
+function orderDeletesBeforeInserts(ops: DiffOp[]): DiffOp[] {
+  const ordered: DiffOp[] = [];
+  let i = 0;
+  while (i < ops.length) {
+    if (ops[i]!.kind === 'equal') {
+      ordered.push(ops[i]!);
+      i++;
+      continue;
+    }
+    const deletes: DiffOp[] = [];
+    const inserts: DiffOp[] = [];
+    while (i < ops.length && ops[i]!.kind !== 'equal') {
+      const op = ops[i]!;
+      if (op.kind === 'delete') deletes.push(op);
+      else inserts.push(op);
+      i++;
+    }
+    ordered.push(...deletes, ...inserts);
   }
-  return ops;
+  return ordered;
+}
+
+function computeLineOps(oldLines: readonly string[], newLines: readonly string[]): DiffOp[] {
+  const { oldIds, newIds } = internLines(oldLines, newLines);
+  const maxLimit = Math.min(Math.ceil((oldLines.length + newLines.length) / 2), MAX_MYERS_D);
+  const bufSize = 2 * maxLimit + 3;
+  const ws: MyersWorkspace = {
+    oldIds,
+    newIds,
+    vf: new Int32Array(bufSize),
+    vb: new Int32Array(bufSize),
+  };
+  const ops: DiffOp[] = [];
+
+  const pushEquals = (aStart: number, bStart: number, count: number): void => {
+    for (let i = 0; i < count; i++) {
+      ops.push({ kind: 'equal', line: oldLines[aStart + i]!, oldIdx: aStart + i, newIdx: bStart + i });
+    }
+  };
+  const pushDeletes = (aStart: number, count: number, newPos: number): void => {
+    for (let i = 0; i < count; i++) {
+      ops.push({ kind: 'delete', line: oldLines[aStart + i]!, oldIdx: aStart + i, newIdx: newPos });
+    }
+  };
+  const pushInserts = (oldPos: number, bStart: number, count: number): void => {
+    for (let j = 0; j < count; j++) {
+      ops.push({ kind: 'insert', line: newLines[bStart + j]!, oldIdx: oldPos, newIdx: bStart + j });
+    }
+  };
+
+  const diffRange = (aStart: number, aEnd: number, bStart: number, bEnd: number): void => {
+    let prefix = 0;
+    const lenA = aEnd - aStart;
+    const lenB = bEnd - bStart;
+    while (prefix < lenA && prefix < lenB && oldIds[aStart + prefix] === newIds[bStart + prefix]) {
+      prefix++;
+    }
+    pushEquals(aStart, bStart, prefix);
+
+    const remA = aStart + prefix;
+    const remB = bStart + prefix;
+    let suffix = 0;
+    while (suffix < aEnd - remA && suffix < bEnd - remB && oldIds[aEnd - 1 - suffix] === newIds[bEnd - 1 - suffix]) {
+      suffix++;
+    }
+    const midAEnd = aEnd - suffix;
+    const midBEnd = bEnd - suffix;
+    const m = midAEnd - remA;
+    const n = midBEnd - remB;
+
+    if (m === 0) {
+      pushInserts(remA, remB, n);
+    } else if (n === 0) {
+      pushDeletes(remA, m, remB);
+    } else {
+      const snake = findMiddleSnake(ws, remA, m, remB, n);
+      if (!snake) {
+        pushDeletes(remA, m, remB);
+        pushInserts(midAEnd, remB, n);
+      } else {
+        diffRange(remA, remA + snake.xStart, remB, remB + snake.yStart);
+        pushEquals(remA + snake.xStart, remB + snake.yStart, snake.xEnd - snake.xStart);
+        diffRange(remA + snake.xEnd, midAEnd, remB + snake.yEnd, midBEnd);
+      }
+    }
+
+    pushEquals(midAEnd, midBEnd, suffix);
+  };
+
+  diffRange(0, oldLines.length, 0, newLines.length);
+  return orderDeletesBeforeInserts(ops);
 }
 
 /**

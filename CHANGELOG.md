@@ -9,7 +9,7 @@ know what changed.
 ---
 ---
 
-## Unreleased
+## v0.4.0-rc.0 — 2026-12-15
 
 - **ACP v2 (Preview) is opt-in alongside v1.** `--acp-v2` (or `OPENCODE_ACP_CLIENT_ACP_V2=1`)
   negotiates v2; v1 remains the default and is unchanged. v2 supports session new/list/resume/delete,

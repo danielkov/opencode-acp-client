@@ -992,13 +992,21 @@ describe('a turn whose agent cannot start at all', () => {
     // The request itself still succeeds: the failure lives in the transcript, where
     // the client renders it, not in an HTTP status the client shows as a toast.
     expect(response.status).toBe(200);
-    // Same envelope as a normal prompt response (`{location, data:{info, parts}}`),
-    // so the client has nothing unusual to interpret.
+    // POST /prompt follows the published SessionInbox.User contract, so the mini /
+    // `opencode run` transports get the admitted user item even when the agent failed to start.
     const body = (await response.json()) as {
-      data: { info?: { role?: string; error?: { message?: string } } };
+      data: {
+        id?: string;
+        sessionID?: string;
+        type?: string;
+        payload?: { text?: string };
+        time?: { created?: number };
+      };
     };
-    expect(body.data.info?.role).toBe('assistant');
-    expect(body.data.info?.error?.message).toMatch(/could not start the agent/);
+    expect(body.data.type).toBe('user');
+    expect(body.data.sessionID).toBe(session);
+    expect(body.data.payload?.text).toBe('hello');
+    expect(typeof body.data.time?.created).toBe('number');
 
     await new Promise((resolve) => setTimeout(resolve, 600));
     stream.stop();

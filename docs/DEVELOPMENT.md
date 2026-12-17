@@ -178,6 +178,11 @@ npm publish --registry https://registry.npmjs.org \
 
 # 4. push the commit and the tag (--follow-tags pushes annotated tags only)
 git push --follow-tags
+
+# 5. create the GitHub Release page. Prereleases use --prerelease; target main because
+#    the tag already exists (passing its SHA as target_commitish is rejected by GitHub).
+gh release create v<version> --target main \
+  --title "v<version> — ..." --notes-file /tmp/release-notes.md --prerelease
 ```
 
 **What npm requires, and what bites**:
@@ -187,8 +192,11 @@ git push --follow-tags
   A plain token passes `whoami` and is still refused at publish — the two are not the same test.
 - Right after publishing, `npm view <pkg> version` shows a `0.0.0-stage` placeholder. That is npm's
   staged publishing; it becomes the real version after about **two minutes**. Not a failure.
-- Publish prereleases with `npm publish --tag next` so they do **not** take over `latest`; otherwise
-  a plain `npm install -g <pkg>` hands people the test build.
+- Publish prereleases with `npm publish --tag next` first. If that prerelease is the current
+  recommended channel (as with `0.4.0-rc.0`), explicitly promote it:
+  `npm dist-tag add <pkg>@<version> latest`, and say so in the GitHub release notes; otherwise
+  `latest` stays on the previous stable line and a plain `npm install -g <pkg>` hands people the
+  old build.
 
 **Verify the release** (all three should name the same version):
 
@@ -350,6 +358,36 @@ asynchronous POST, and a `/cd` assertion hardcoded to `/var/folders/…`. Keep t
 building; it is the only place those are caught.
 
 ---
+
+### Fresh 13-agent verification
+
+For a run that proves the bridge against every supported agent from a clean state, use:
+
+```bash
+bash scripts/verify-fresh.sh
+```
+
+This creates a new run directory on every invocation, installs the latest `@opencode/cli` and all
+13 real agents there, and gives every agent a private HOME/XDG/config tree. It never reuses the
+machine's global `oc-acp-client`, `opencode`, agent binaries or login state. The runner also
+treats a `BLOCKED` matrix cell as a failure; the result must be 13/13 PASS.
+
+The fresh runner is bash-based and reads provider values only from the local ignored env file; it does not rely on the operator's zshrc/bashrc. Real provider values live only in `scripts/local/agents.env` (ignored by git), not in this
+repository. The default profile targets DeepSeek's official OpenAI-compatible API at
+`https://api.deepseek.com` with `deepseek-flash`; `scripts/configs/deepseek.env` is the
+non-secret placeholder template. A single agent or comma-separated subset can be run with
+`bash scripts/verify-real-agents.sh claude` or `bash scripts/verify-real-agents.sh claude,codex`;
+`all` (the default) runs all 13. The optional templates under `scripts/configs/` contain placeholders only. On Windows,
+the equivalent entry point is `scripts/verify-fresh.ps1`.
+
+When the real-agent runner uses the official DeepSeek profile, `codex` needs
+`wire_api = "responses"`, `qwen` needs an `openai` provider block in `~/.qwen/settings.json`,
+and `qoder` needs its own account identity under the ignored `scripts/local/configs/qoder/auth/`
+in addition to a DeepSeek BYOK provider. `dsh` is given a private `DSH_HOME` so it uses its
+shipped `deepseek-official` profile rather than the operator's profile. Gemini/Antigravity
+speak the Gemini protocol, which the official DeepSeek API does not expose; Kiro requires
+its own AWS login, so those three remain agent-side prerequisites and cannot be made to
+use `https://api.deepseek.com` with only configuration. A full DeepSeek run therefore reports those cells as agent-side BLOCKED/FAIL; the fresh runner requires all remaining cells to PASS.
 
 ## Verifying on three platforms without touching your own install
 
