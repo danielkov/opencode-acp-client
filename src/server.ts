@@ -127,6 +127,7 @@ import {
   type SessionMapModel,
 } from './session-map.js';
 import type { ChildSessionEvent } from './subagent-sessions.js';
+import { PACKAGE_NAME, PACKAGE_VERSION } from './upgrade.js';
 import { SseHub } from './sse.js';
 import { AcpTranslator } from './translate/events.js';
 import { buildPermissionRequestInfo } from './translate/permissions.js';
@@ -1288,6 +1289,10 @@ export class BridgeServer {
         pid: process.pid,
         urls: [this.url()],
         paths: { tmp: tmpdir() },
+        bridge: {
+          name: PACKAGE_NAME,
+          version: PACKAGE_VERSION,
+        },
         // ★ A registered superset (see scripts/check-openapi.py's ALLOWED table). The launcher
         // needs it at TUI exit, and in service mode this process is the only one that knows.
         ...this.epilogueIds(),
