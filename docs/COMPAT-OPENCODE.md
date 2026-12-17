@@ -183,6 +183,9 @@ bash login shell), and `python3` +
 of the gate — it needs a real ACP agent installed, so it is an occasional check
 rather than a gate.
 
+
+> **Upstream GitHub release events:** opencode is a different repository, and GitHub's `release` event only triggers workflows in the repository where the release is created. The current setup is therefore a timer relay: `scripts/watch-opencode-releases.sh` polls the releases atom feed and, when a new tag is seen, uses `repository_dispatch` (with `GITHUB_REPOSITORY` and `gh`) to trigger this repository's `opencode-release` workflow. This already gives automatic verification after a new opencode release; the trigger point is this repository's scheduled relay, not an upstream webhook.
+
 ## What this does not cover
 
 - **A different platform.** The CI job runs on Linux; the TUI's rendering is
