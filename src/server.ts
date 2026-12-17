@@ -78,6 +78,8 @@ import {
   authCookieHeader,
   cookieMatches,
   cookieValue,
+  credentialAccepted,
+  pairingToken,
   forwardStatic,
   isLoopback,
   passwordAccepted,
@@ -683,6 +685,39 @@ export class BridgeServer {
   // ---------------------------------------------------------------- routing
 
   /**
+   * Whether the borrowed local opencode helper really advertises persistent terminals. The
+   * bridge itself has no ACP terminal surface, so without a helper the answer is false; with
+   * one, mirror its /api/info capability so v2.6 TUI does not enable a terminal it cannot use.
+   */
+  private async persistentPtyAvailable(): Promise<boolean> {
+    const helper = await this.webProxyBase();
+    if (!helper) return false;
+    const now = Date.now();
+    if (this.persistentPtyCache && this.persistentPtyCache.base === helper && now - this.persistentPtyCache.at < 30_000) {
+      return this.persistentPtyCache.value;
+    }
+    let value = false;
+    try {
+      const target = new URL('/api/info', helper);
+      const authorization = BridgeServer.helperAuthorization(target);
+      target.username = '';
+      target.password = '';
+      const response = await fetch(target, {
+        ...(authorization ? { headers: { authorization } } : {}),
+        signal: AbortSignal.timeout(2000),
+      });
+      if (response.ok) {
+        const info = (await response.json()) as { capabilities?: { persistentPty?: unknown } };
+        value = info.capabilities?.persistentPty === true;
+      }
+    } catch {
+      value = false;
+    }
+    this.persistentPtyCache = { base: helper, value, at: now };
+    return value;
+  }
+
+  /**
    * The secret behind the session cookie. Created once in the bridge's state directory, so the cookie
    * OUTLIVES a password rotation — which is the difference between "reload works" and the measured
    * `401 … cookie=yes` after a hard reload with a stale cookie.
@@ -710,11 +745,52 @@ export class BridgeServer {
     }
   }
   private fallbackCookieSecret?: string;
+  /** Short-lived browser pairing codes for /api/pair -> /auth/connect/:code. */
+  private readonly pairingCodes = new Map<string, { expiresAt: number; consumed: boolean }>();
+  /** Cache of the helper's own persistentPty capability (null = not probed). */
+  private persistentPtyCache: { base: string; value: boolean; at: number } | null = null;
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     const path = url.pathname;
     const method = (req.method ?? 'GET').toUpperCase();
+
+    // opencode v2.1-v2.6 browser pairing: POST /api/pair issues a code, and this GET redeems it.
+    // A browser navigation receives a bridge cookie and is redirected to the Rune pair hash; a
+    // JSON request consumes the code and receives the pairing token. The same response works for
+    // older v2.1-v2.5 Web UI (which ignores the hash and uses the cookie) and v2.6 Rune (which
+    // redeems the code from the hash and stores the token). Do not route this through the
+    // password gate: the code itself is the credential, and the page must be reachable before
+    // the browser has a cookie.
+    if (path.startsWith('/auth/connect/') && method === 'GET') {
+      const code = decodeURIComponent(path.slice('/auth/connect/'.length));
+      const entry = this.pairingCodes.get(code);
+      const valid = entry !== undefined && !entry.consumed && entry.expiresAt > Date.now();
+      const browser = (req.headers.accept ?? '').includes('text/html');
+      if (browser) {
+        if (!valid) {
+          res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+          res.end('This pairing link expired or was already used. Run `oc-acp-client pair` to get a new one.\n');
+          return;
+        }
+        // Keep the code unconsumed for Rune's JSON redeem below; set the cookie for legacy pages.
+        if (this.options.webPassword) {
+          res.setHeader('set-cookie', authCookieHeader(req, cookieValue(this.cookieSecret())));
+        }
+        res.writeHead(302, { location: `/#pair=${encodeURIComponent(code)}`, 'cache-control': 'no-store' });
+        res.end();
+        return;
+      }
+      if (!valid || !this.options.webPassword) {
+        res.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify({ _tag: 'UnauthorizedError', message: 'Pairing link expired or already used' }));
+        return;
+      }
+      entry!.consumed = true;
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ token: pairingToken(this.cookieSecret()) }));
+      return;
+    }
     // ★ The body is read AFTER the local-file/PTY proxy decision below: a proxied request must
     // reach the helper as the bytes the client sent (a file write is not always JSON, and reading
     // it as JSON here would consume the stream and could reject it).
@@ -792,7 +868,7 @@ export class BridgeServer {
         ...(req.socket.remoteAddress ? { remoteAddress: req.socket.remoteAddress } : {}),
       })
     ) {
-      if (!passwordAccepted(req, this.options.webPassword!) && !cookieMatches(req, this.cookieSecret())) {
+      if (!credentialAccepted(req, this.options.webPassword!, this.cookieSecret()) && !cookieMatches(req, this.cookieSecret())) {
         // ★ Say WHICH credential was missing, without ever printing one. "no password" could not
         // distinguish "the browser sent nothing" from "it sent a cookie the browser then replaced"
         // — and that difference is the whole question when a token link 401s.
@@ -1281,6 +1357,21 @@ export class BridgeServer {
     // treats a non-200 here as fatal, so it is the first thing it asks for.
     // BARE, like /api/location: the client reads `version` at the top level and
     // warns `Server … has version undefined` if it is wrapped in the envelope.
+    // Browser pairing API used by opencode v2.6's /pair dialog (and v2.1-v2.5's Pair UI).
+    // A code is short-lived and single-use; the browser redeems it through /auth/connect/:code.
+    if (path === '/api/pair' && method === 'POST') {
+      while (this.pairingCodes.size > 100) {
+        const oldest = this.pairingCodes.keys().next().value;
+        if (oldest === undefined) break;
+        this.pairingCodes.delete(oldest);
+      }
+      const code = randomBytes(16).toString('base64url');
+      const expiresIn = 300;
+      this.pairingCodes.set(code, { expiresAt: Date.now() + expiresIn * 1000, consumed: false });
+      json({ code, expires_in: expiresIn });
+      return;
+    }
+
     if (path === '/api/info') {
       // `ServerInfo`: version, pid, urls and paths are required, and the schema
       // forbids extras — so no `healthy` here, however tempting.
@@ -1289,6 +1380,7 @@ export class BridgeServer {
         pid: process.pid,
         urls: [this.url()],
         paths: { tmp: tmpdir() },
+        capabilities: { persistentPty: await this.persistentPtyAvailable() },
         bridge: {
           name: PACKAGE_NAME,
           version: PACKAGE_VERSION,
@@ -2769,6 +2861,94 @@ export class BridgeServer {
         message: 'session forking (/fork) is not acp supported',
       },
     };
+    // opencode v2.6's TUI takes back an early-interrupted prompt by calling
+    // interrupt({resume:true}) -> wait -> revert.stage({files:false}) -> revert.commit.
+    // ACP has no general undo, but at this boundary there is no answer/tool call to
+    // preserve, so the bridge can honour the narrow flow locally and emit the revert
+    // events the client store already understands. Explicit /undo and file-changing
+    // reverts keep the declared 409 refusal below for both v2.5 and v2.6.
+    if (rest === '/revert/stage' && method === 'POST') {
+      const requested = body as { messageID?: unknown; files?: unknown } | undefined;
+      const messageID = typeof requested?.messageID === 'string' ? requested.messageID : undefined;
+      const recentInterrupt =
+        record.lastInterruptAt !== undefined && Date.now() - record.lastInterruptAt <= 30_000;
+      const isEarlyTakeback = requested?.files === false && recentInterrupt && messageID !== undefined;
+      if (isEarlyTakeback) {
+        const index = record.messages.findIndex((message) => message.id === messageID);
+        const lastUser = [...record.messages].reverse().find((message) => message.role === 'user');
+        const unanswered =
+          index >= 0 && lastUser?.id === messageID &&
+          !record.messages.slice(index + 1).some((message) => {
+            if (message.role !== 'assistant') return false;
+            const parts = record.parts.get(message.id) ?? [];
+            return parts.some(
+              (part) => part.type === 'tool' || (part.type === 'text' && Boolean((part as { text?: string }).text?.trim())),
+            );
+          });
+        if (unanswered) {
+          record.earlyRevertBoundary = { messageID, at: Date.now() };
+          this.hub.emit({
+            type: EVENT.sessionRevertStaged,
+            data: { sessionID: sessionId, revert: { messageID } },
+            location: this.location,
+          });
+          located({ messageID });
+          return;
+        }
+      }
+      this.log(`[bridge] POST /revert/stage refused: session undo (/undo) is not acp supported`);
+      json(
+        {
+          _tag: 'ConflictError',
+          message: 'session undo (/undo) is not acp supported',
+          resource: 'session.revert',
+        },
+        409,
+      );
+      return;
+    }
+    if (rest === '/revert/commit' && method === 'POST') {
+      const staged = record.earlyRevertBoundary;
+      if (staged) {
+        const boundary = staged.messageID;
+        const index = record.messages.findIndex((message) => message.id === boundary);
+        if (index >= 0) {
+          for (const removed of record.messages.slice(index)) {
+            record.parts.delete(removed.id);
+          }
+          record.messages.splice(index);
+        }
+        record.earlyRevertBoundary = undefined;
+        record.lastInterruptAt = undefined;
+        this.hub.emit({
+          type: EVENT.sessionRevertCommitted,
+          data: { sessionID: sessionId, to: boundary },
+          location: this.location,
+        });
+        noContent();
+        return;
+      }
+      this.log(`[bridge] POST /revert/commit refused: session undo commit (/undo) is not acp supported`);
+      json(
+        {
+          _tag: 'ConflictError',
+          message: 'session undo commit (/undo) is not acp supported',
+          resource: 'session.revert',
+        },
+        409,
+      );
+      return;
+    }
+    if (rest === '/revert' && method === 'DELETE' && record.earlyRevertBoundary) {
+      record.earlyRevertBoundary = undefined;
+      this.hub.emit({
+        type: EVENT.sessionRevertCleared,
+        data: { sessionID: sessionId },
+        location: this.location,
+      });
+      noContent();
+      return;
+    }
     const refusal = featureRefusals[`${method} ${rest}`];
     if (refusal) {
       this.log(`[bridge] ${method} ${rest} refused: ${refusal.message}`);
@@ -3211,6 +3391,8 @@ export class BridgeServer {
       // and the user sees a cancel that did nothing, although `agent.cancel()` was sent.
       // Line 3171 already consults both for the same reason.
       const interrupted = record.busy || this.promptsInFlight.has(record.session.id);
+      const interruptBody = body as { resume?: unknown } | undefined;
+      if (interrupted && interruptBody?.resume === true) record.lastInterruptAt = Date.now();
       // Remember the intent: the turn settles later, and by then the agent's stop
       // reason is the only other evidence of what happened. Only flag when a turn is
       // actually in flight; idle /interrupt still cancels pending forms cleanly.
@@ -3298,14 +3480,18 @@ export class BridgeServer {
       located(
         [...this.pendingInbox.values()]
           .filter((e) => e.sessionID === sessionId)
-          .map((e) => ({
-            id: e.inboxID,
-            sessionID: e.sessionID,
-            timeCreated: Date.now(),
-            type: 'user',
-            payload: { text: e.text },
-            delivery: e.delivery,
-          })),
+          .map((e) => {
+            const created = e.createdAt ?? Date.now();
+            return {
+              id: e.inboxID,
+              sessionID: e.sessionID,
+              time: { created },
+              timeCreated: created,
+              type: 'user' as const,
+              payload: { text: e.text },
+              delivery: e.delivery,
+            };
+          }),
       );
       return;
     }
@@ -4585,6 +4771,23 @@ export class BridgeServer {
     // indicator, while the turn itself kept streaming (measured).
     const busy = record.busy || this.promptsInFlight.has(record.session.id);
     const delivery = busy ? 'queue' : requested;
+    const inboxPayload = {
+      text: promptText,
+      ...(payload.files && payload.files.length > 0 ? { files: payload.files } : {}),
+      ...(payload.agents && payload.agents.length > 0 ? { agents: payload.agents } : {}),
+      ...(payload.skills && payload.skills.length > 0 ? { skills: payload.skills } : {}),
+      ...(payload.metadata !== undefined ? { metadata: payload.metadata } : {}),
+    };
+    const inboxUser = (created: number) => ({
+      id: userId,
+      sessionID: record.session.id,
+      // opencode <=2.0 spells the timestamp timeCreated; 2.1-2.6 use time.created.
+      time: { created },
+      timeCreated: created,
+      type: 'user' as const,
+      payload: inboxPayload,
+      delivery,
+    });
     // The client admits a row optimistically under this id and reconciles from
     // `session.inbox.enqueued`, so the echo must carry the id it sent.
     this.hub.emit({
@@ -4601,8 +4804,7 @@ export class BridgeServer {
     // agent turn; the official TUI data suite relies on this deduplication.
     const existingUser = this.state.getMessage(record, userId);
     if (existingUser) {
-      const existingParts = this.state.partsOf(record, userId);
-      answer({ info: existingUser, parts: existingParts });
+      answer(inboxUser((existingUser as { time?: { created?: number } }).time?.created ?? Date.now()));
       return;
     }
     const userMessage = {
@@ -4651,11 +4853,12 @@ export class BridgeServer {
         inboxID: userId,
         text: promptText,
         delivery,
+        createdAt: userMessage.time.created,
       });
       this.log(
         `[bridge] queued prompt ${userId} (${this.pendingInbox.size} pending; requested ${requested}, ACP cannot steer)`,
       );
-      answer({ info: userMessage, parts: [] });
+      answer(inboxUser(userMessage.time.created));
       return;
     }
     this.hub.emit({
@@ -4701,7 +4904,7 @@ export class BridgeServer {
       const failedTranslator = this.translatorFor(record, this.launchName());
       const failedId = failedTranslator.beginTurn(record);
       failedTranslator.endTurn(record, { error: `could not start the agent: ${reason}` });
-      answer({ info: this.state.getMessage(record, failedId) ?? userMessage, parts: [] });
+      answer(inboxUser(userMessage.time.created));
       return;
     }
     const { agent, sessionId: acpSessionId } = started;
@@ -4735,7 +4938,7 @@ export class BridgeServer {
     const hadPriorConversation = this.hasPriorConversation(record);
     const assistant = translator.beginTurn(record);
     const message = this.state.getMessage(record, assistant);
-    answer({ info: message, parts: [] });
+    answer(inboxUser(userMessage.time.created));
 
     // Run the turn in the background: the HTTP response is the placeholder, the
     // rest arrives on /api/event. Awaiting here would block the request for the
@@ -8328,6 +8531,8 @@ interface InboxEntry {
   inboxID: string;
   text: string;
   delivery: 'steer' | 'queue';
+  /** Stable creation time for SessionInbox.User.time.{created}/timeCreated. */
+  createdAt?: number;
 }
 
 /** Server-side state for one `!` shell run; `child` never leaves the bridge. */

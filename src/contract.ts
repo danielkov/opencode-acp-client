@@ -255,6 +255,8 @@ export interface PromptBody {
   skills?: Array<{ id?: string; name?: string }>;
   agents?: Array<{ name?: string }>;
   noReply?: boolean;
+  /** Client metadata stored on the user message (Session.Inbox.User.payload.metadata). */
+  metadata?: Record<string, unknown>;
 }
 
 /**
@@ -434,6 +436,9 @@ export const EVENT = {
   toolProgress: 'session.tool.progress',
   toolSuccess: 'session.tool.success',
   toolFailed: 'session.tool.failed',
+  sessionRevertStaged: 'session.revert.staged',
+  sessionRevertCleared: 'session.revert.cleared',
+  sessionRevertCommitted: 'session.revert.committed',
   inboxEnqueued: 'session.inbox.enqueued',
   inboxDelivered: 'session.inbox.delivered',
   inboxCancelled: 'session.inbox.cancelled',
