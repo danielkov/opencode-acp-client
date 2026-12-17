@@ -14,6 +14,15 @@ describe('fresh 13-agent verification harness', () => {
     expect(template).not.toContain('http://');
   });
 
+  it('configures Qwen, Codex, Qoder and DSH against the DeepSeek official profile', () => {
+    expect(read('scripts/configs/qwen.settings.json')).toContain('modelProviders');
+    expect(read('scripts/configs/qwen.settings.json')).toContain('DEEPSEEK_API_KEY');
+    expect(read('scripts/configs/codex.config.toml')).toContain('wire_api = "responses"');
+    expect(read('scripts/configs/qoder.settings.json')).toContain('openai-compatible');
+    expect(read('scripts/verify-fresh.sh')).toContain('export DSH_HOME="$OAC_VERIFY_RUN/dsh"');
+    expect(read('scripts/verify-provision.sh')).toContain('copilot 1.0.128');
+  });
+
   it('supports local one-agent and all-agent real verification', () => {
     expect(existsSync(join(root, 'scripts/verify-real-agents.sh'))).toBe(true);
     const runner = read('scripts/verify-real-agents.sh');
@@ -26,7 +35,7 @@ describe('fresh 13-agent verification harness', () => {
     const profile = read('scripts/configs/deepseek.env');
     expect(profile).toContain('OPENAI_BASE_URL=https://api.deepseek.com');
     expect(profile).toContain('DEEPSEEK_API_KEY={{OPENAI_API_KEY}}');
-    expect(profile).toContain('DEEPSEEK_MODEL=deepseek-v4-pro');
+    expect(profile).toContain('DEEPSEEK_MODEL=deepseek-flash');
     expect(profile).not.toMatch(/sk-[A-Za-z0-9]+/);
   });
 

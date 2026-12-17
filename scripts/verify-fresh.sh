@@ -23,7 +23,7 @@ PLATFORMS="${1:-${OAC_VERIFY_PLATFORMS:-mac,linux,windows}}"
 AGENTS="${2:-${OAC_VERIFY_AGENTS:-claude,codex,qwen,dsh,gemini,copilot,pi,kimi,agy,qoder,kiro,hermes,opencode}}"
 AGENTS="${AGENTS// /,}"
 EXPECTED_AGENTS="${OAC_VERIFY_EXPECTED_AGENTS:-$AGENTS}"
-EXPECTED_COUNT="$(printf '%s' "$EXPECTED_AGENTS" | tr ',' '\n' | sed '/^$/d' | wc -l | tr -d ' ')"
+EXPECTED_COUNT="$(printf '%s\n' "$EXPECTED_AGENTS" | tr ',' '\n' | sed '/^$/d' | wc -l | tr -d ' ')"
 LOCAL_ENV="$ROOT/scripts/local/agents.env"
 if [ -f "$LOCAL_ENV" ]; then
   # shellcheck disable=SC1090
@@ -67,6 +67,8 @@ mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_DATA_HOME" "$XDG_CAC
 export OPENCODE_ACP_CLIENT_STATE="$OAC_VERIFY_RUN/state"
 export OPENCODE_ACP_CLIENT_SESSION_MAP="$OAC_VERIFY_RUN/state/sessions.json"
 export OPENCODE_ACP_CLIENT_DAEMONS="$OAC_VERIFY_RUN/state/daemons"
+# DSH otherwise resolves profiles from the operator state; keep the server/config path private.
+export DSH_HOME="$OAC_VERIFY_RUN/dsh"
 mkdir -p "$OPENCODE_ACP_CLIENT_STATE"
 export NO_PROXY="${NO_PROXY:-127.0.0.1,localhost,::1}"
 
@@ -98,10 +100,17 @@ copy_or_write "$HOME/.gemini/settings.json" "$ROOT/scripts/local/configs/gemini/
 copy_or_write "$HOME/.gemini/antigravity-cli/settings.json" "$ROOT/scripts/local/configs/agy/settings.json" "$ROOT/scripts/configs/agy.settings.json"
 copy_or_write "$HOME/.pi/agent/settings.json" "$ROOT/scripts/local/configs/pi/settings.json" "$ROOT/scripts/configs/pi.settings.json"
 copy_or_write "$HOME/.pi/agent/models.json" "$ROOT/scripts/local/configs/pi/models.json" "$ROOT/scripts/configs/pi.models.json"
+copy_or_write "$HOME/.qwen/settings.json" "$ROOT/scripts/local/configs/qwen/settings.json" "$ROOT/scripts/configs/qwen.settings.json"
 copy_or_write "$HOME/.codex/config.toml" "$ROOT/scripts/local/configs/codex/config.toml" "$ROOT/scripts/configs/codex.config.toml"
 copy_or_write "$HOME/.codex/auth.json" "$ROOT/scripts/local/configs/codex/auth.json" "$ROOT/scripts/configs/codex.auth.json"
 copy_or_write "$HOME/.kimi-code/config.toml" "$ROOT/scripts/local/configs/kimi/config.toml" "$ROOT/scripts/configs/kimi.config.toml"
 copy_or_write "$HOME/.qoder-cn/settings.json" "$ROOT/scripts/local/configs/qoder/settings.json" "$ROOT/scripts/configs/qoder.settings.json"
+# Qoder BYOK still needs a Qoder account identity/credential; keep the copied local auth
+# under the ignored scripts/local tree so the fresh HOME never reads or writes ~/.qoder-cn.
+if [ -d "$ROOT/scripts/local/configs/qoder/auth" ]; then
+  mkdir -p "$HOME/.qoder-cn/.auth"
+  cp -a "$ROOT/scripts/local/configs/qoder/auth/." "$HOME/.qoder-cn/.auth/" 2>/dev/null || true
+fi
 copy_or_write "$HOME/.hermes/config.yaml" "$ROOT/scripts/local/configs/hermes/config.yaml" "$ROOT/scripts/configs/hermes.config.yaml"
 copy_or_write "$HOME/.hermes/.env" "$ROOT/scripts/local/configs/hermes/.env" "$ROOT/scripts/configs/hermes.env"
 
@@ -133,7 +142,8 @@ global_snapshot() {
     npm ls -g --depth=0 --parseable 2>/dev/null | sed 's|.*/||' | sort || true
   } > "$out"
 }
-global_snapshot "$OAC_VERIFY_RUN/global-before.txt"
+RESTORE_RUN_ROOT="${OAC_VERIFY_RUN}"
+global_snapshot "$RESTORE_RUN_ROOT/global-before.txt"
 
 attempt=1
 status=0
@@ -148,6 +158,10 @@ while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
   status=0
   bash "$ROOT/scripts/verify-provision-fresh.sh" "$attempt_root" >"$log" 2>&1 || status=$?
   if [ "$status" -eq 0 ]; then
+    # The fresh provisioner writes its prefix into the per-attempt root, so keep the
+    # run-time cache lookup pointed at that exact directory. The old path was the outer
+    # cache-$attempt directory, which made the matrix fail with "not provisioned".
+    export OAC_VERIFY_CACHE="$attempt_root"
     bash "$ROOT/scripts/verify-run.sh" matrix >"$OAC_VERIFY_RUN/matrix-$attempt.log" 2>&1 || status=$?
     cat "$OAC_VERIFY_RUN/matrix-$attempt.log" >>"$log"
   fi
@@ -167,10 +181,10 @@ while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
   attempt=$((attempt + 1))
 done
 
-global_snapshot "$OAC_VERIFY_RUN/global-after.txt"
-if ! diff -q "$OAC_VERIFY_RUN/global-before.txt" "$OAC_VERIFY_RUN/global-after.txt" >/dev/null 2>&1; then
+global_snapshot "$RESTORE_RUN_ROOT/global-after.txt"
+if ! diff -q "$RESTORE_RUN_ROOT/global-before.txt" "$RESTORE_RUN_ROOT/global-after.txt" >/dev/null 2>&1; then
   echo "✗ global installation changed during the fresh run; refusing to report success:" >&2
-  diff -u "$OAC_VERIFY_RUN/global-before.txt" "$OAC_VERIFY_RUN/global-after.txt" >&2 || true
+  diff -u "$RESTORE_RUN_ROOT/global-before.txt" "$RESTORE_RUN_ROOT/global-after.txt" >&2 || true
   status=1
 fi
 

@@ -71,7 +71,7 @@ const argOf = (name) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 const onlyTui = argOf('tui')?.split(',');
-const onlyAgents = argOf('agents')?.split(',');
+const onlyAgents = argOf('agents')?.split(/[\s,]+/).filter(Boolean);
 /** `--service`: one service holding TWO real agents at once, instead of one bridge per cell. */
 const serviceMode = args.includes('--service');
 
@@ -710,7 +710,7 @@ const tuis = discoverTuis().filter((t) => !onlyTui || onlyTui.includes(t.version
 // `OAC_VERIFY_BIN` is the run's wrapper directory: a wrapper there means a private install.
 const verifyBin = process.env.OAC_VERIFY_BIN;
 const allowGlobal = process.env.OAC_VERIFY_ALLOW_GLOBAL === '1';
-const binName = (id) => (id === 'kiro' ? 'kiro-cli' : id);
+const binName = (id) => (id === 'kiro' ? 'kiro-cli' : id === 'qoder' ? 'qoderclicn' : id);
 const privateAvailable = (id) => Boolean(verifyBin && existsSync(join(verifyBin, binName(id))));
 const agents = discoverAgents()
   .filter((a) => !onlyAgents || onlyAgents.includes(a.id))

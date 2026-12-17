@@ -323,8 +323,10 @@ bash scripts/verify-fresh.sh
 agent 建立独立的 HOME/XDG/config。它不会复用机器上全局的 `oc-acp-client`、`opencode`、agent
 二进制或登录状态；矩阵中的 `BLOCKED` 也会判失败，目标必须是 13/13 PASS。
 
-全新验证器是 bash 入口，只从被 git 忽略的本地 env 文件读取 provider 配置，不依赖操作者机器上的 zshrc/bashrc。默认测试 profile 使用 DeepSeek 官方 OpenAI 兼容 API（`https://api.deepseek.com`，模型 `deepseek-v4-pro`）；`scripts/configs/deepseek.env` 是不含密钥的占位模板。单 agent 或逗号分隔子集可用 `bash scripts/verify-real-agents.sh claude` / `bash scripts/verify-real-agents.sh claude,codex`，默认 `all` 运行全部 13 个。真实 provider 配置只放在被 git 忽略的 `scripts/local/agents.env`；仓库里的 `scripts/configs/`
+全新验证器是 bash 入口，只从被 git 忽略的本地 env 文件读取 provider 配置，不依赖操作者机器上的 zshrc/bashrc。默认测试 profile 使用 DeepSeek 官方 OpenAI 兼容 API（`https://api.deepseek.com`，模型 `deepseek-flash`）；`scripts/configs/deepseek.env` 是不含密钥的占位模板。单 agent 或逗号分隔子集可用 `bash scripts/verify-real-agents.sh claude` / `bash scripts/verify-real-agents.sh claude,codex`，默认 `all` 运行全部 13 个。真实 provider 配置只放在被 git 忽略的 `scripts/local/agents.env`；仓库里的 `scripts/configs/`
 模板只有占位符。Windows 入口是 `scripts/verify-fresh.ps1`。
+
+使用 DeepSeek 官方 profile 跑真实 agent 时，`codex` 必须设 `wire_api = "responses"`，`qwen` 需要在 `~/.qwen/settings.json` 配 `openai` provider，`qoder` 还需要把其本地账号身份放在被忽略的 `scripts/local/configs/qoder/auth/` 中（配合 DeepSeek BYOK provider）。`dsh` 使用独立 `DSH_HOME`，走随包自带的 `deepseek-official` profile 而不是操作者机器上的 profile。Gemini/Antigravity 使用 Gemini 协议，而 DeepSeek 官方 API 不提供该协议；Kiro 需要自己的 AWS 登录，所以这三者仅靠配置无法切到 `https://api.deepseek.com`，属于 agent 侧前置条件。因此完整的 DeepSeek 运行会把这三格报告为 agent 侧的 BLOCKED/FAIL；全新验证器要求其余单元格全部 PASS。
 
 ## 三平台验证，但不碰你自己的安装
 

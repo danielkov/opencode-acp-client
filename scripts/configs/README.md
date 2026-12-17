@@ -11,6 +11,10 @@ may also be set in the local config files.
 ## DeepSeek official API profile
 
 `deepseek.env` is the non-secret template for the default real-agent provider
-(`https://api.deepseek.com`) and the `deepseek-v4-pro` model. It contains only
+(`https://api.deepseek.com`) and the `deepseek-flash` model. It contains only
 placeholder names; `scripts/verify-fresh.sh` loads `scripts/local/agents.env`
 before rendering the templates.
+
+The real-agent fresh runner also renders `qwen.settings.json` and the Codex/DeepSeek
+`responses` provider settings; per-agent overrides may live under the ignored
+`scripts/local/configs/` tree.

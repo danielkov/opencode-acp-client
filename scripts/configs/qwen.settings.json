@@ -1,0 +1,27 @@
+{
+  "security": {
+    "auth": {
+      "selectedType": "openai",
+      "apiKey": "{{OPENAI_API_KEY}}",
+      "baseUrl": "{{OPENAI_BASE_URL}}/v1"
+    }
+  },
+  "model": {
+    "name": "{{QWEN_MODEL}}",
+    "baseUrl": ""
+  },
+  "env": {
+    "DEEPSEEK_API_KEY": "{{OPENAI_API_KEY}}"
+  },
+  "modelProviders": {
+    "openai": [
+      {
+        "id": "{{QWEN_MODEL}}",
+        "name": "[DeepSeek] {{QWEN_MODEL}}",
+        "baseUrl": "{{OPENAI_BASE_URL}}",
+        "envKey": "DEEPSEEK_API_KEY",
+        "generationConfig": { "contextWindowSize": 1000000 }
+      }
+    ]
+  }
+}

@@ -374,11 +374,20 @@ treats a `BLOCKED` matrix cell as a failure; the result must be 13/13 PASS.
 
 The fresh runner is bash-based and reads provider values only from the local ignored env file; it does not rely on the operator's zshrc/bashrc. Real provider values live only in `scripts/local/agents.env` (ignored by git), not in this
 repository. The default profile targets DeepSeek's official OpenAI-compatible API at
-`https://api.deepseek.com` with `deepseek-v4-pro`; `scripts/configs/deepseek.env` is the
+`https://api.deepseek.com` with `deepseek-flash`; `scripts/configs/deepseek.env` is the
 non-secret placeholder template. A single agent or comma-separated subset can be run with
 `bash scripts/verify-real-agents.sh claude` or `bash scripts/verify-real-agents.sh claude,codex`;
 `all` (the default) runs all 13. The optional templates under `scripts/configs/` contain placeholders only. On Windows,
 the equivalent entry point is `scripts/verify-fresh.ps1`.
+
+When the real-agent runner uses the official DeepSeek profile, `codex` needs
+`wire_api = "responses"`, `qwen` needs an `openai` provider block in `~/.qwen/settings.json`,
+and `qoder` needs its own account identity under the ignored `scripts/local/configs/qoder/auth/`
+in addition to a DeepSeek BYOK provider. `dsh` is given a private `DSH_HOME` so it uses its
+shipped `deepseek-official` profile rather than the operator's profile. Gemini/Antigravity
+speak the Gemini protocol, which the official DeepSeek API does not expose; Kiro requires
+its own AWS login, so those three remain agent-side prerequisites and cannot be made to
+use `https://api.deepseek.com` with only configuration. A full DeepSeek run therefore reports those cells as agent-side BLOCKED/FAIL; the fresh runner requires all remaining cells to PASS.
 
 ## Verifying on three platforms without touching your own install
 

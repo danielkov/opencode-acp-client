@@ -63,7 +63,9 @@ WANT="${WANT//,/ }"
 # through to the machine's PATH. The cache key already names them separately, so adding them to
 # WANT here does not change the key (the next line de-duplicates both lists).
 for id in $INSTALLERS; do
-  case " $WANT " in *" $id "*) ;; *) WANT="$WANT $id" ;; esac
+  # Only include installer agents that were explicitly requested. A fresh single-agent run
+  # must not silently add agy/kimi/hermes and turn into a multi-agent (or BLOCKED) run.
+  case " $WANT " in *" $id "*) ;; *) if [ -z "${OAC_VERIFY_AGENTS:-}" ]; then WANT="$WANT $id"; fi ;; esac
 done
 GLOBAL_ONLY="qoder kimi agy hermes kiro"
 ALLOW_GLOBAL="${OAC_VERIFY_ALLOW_GLOBAL:-0}"

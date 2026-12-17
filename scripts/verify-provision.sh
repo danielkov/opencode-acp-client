@@ -184,7 +184,15 @@ else
     case " $GLOBAL_ONLY_AGENTS " in *" $id "*) continue ;; esac
     pkg="$(package_for "$id")"
     [ -n "$pkg" ] || die "unknown agent '$id' (private ones: $PRIVATE_AGENTS)"
-    PKGS+=("$pkg@$(resolve_version "$pkg")")
+    version="$(resolve_version "$pkg")"
+    # Copilot 1.0.128 ships a native darwin-x64 image that aborts under macOS's
+    # 4GB thread-local limit on Intel/Rosetta hosts in this harness. 1.0.127 is the last
+    # verified working build; keep the override explicit and local to that package.
+    if [ "$id" = "copilot" ] && [ "$version" = "1.0.128" ]; then
+      say "copilot 1.0.128 native binary is incompatible with this macOS runner; using 1.0.127"
+      version="1.0.127"
+    fi
+    PKGS+=("$pkg@$version")
   done
   say "packages ${PKGS[*]}"
   # `--prefix` installs HERE, not globally; the npm *cache* is shared so a refresh is cheap.
@@ -237,6 +245,7 @@ fi
 # ── the three with a self-updating installer ────────────────────────────────
 # Run only when the prefix is fresh (or the agent was just added), so a cached run does no network.
 for id in $WANT_INSTALLERS; do
+  case " $WANT " in *" $id "*) ;; *) continue ;; esac
   case "$id" in
     kimi)
       [ -x "$PREFIX/kimi/bin/kimi" ] && { say "kimi already installed"; continue; }
