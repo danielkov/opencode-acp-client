@@ -7,9 +7,9 @@
 #     bash scripts/check-agent-releases.sh claude --tag
 #
 # Used by .github/workflows/agent-release.yml to notice when an upstream ACP agent ships a
-# release and to run the real-agent matrix for that agent only. The default is the agent's
-# GitHub releases atom feed. Vendor agents without a public GitHub feed are intentionally
-# reported as unsupported rather than guessed.
+# release and to run the real-agent matrix for that agent only. Most agents use their
+# GitHub releases atom feed; Qoder uses its public CN manifest. Vendors without a supported
+# public release feed are intentionally reported as unsupported rather than guessed.
 set -uo pipefail
 
 agent="${1:-}"
@@ -17,7 +17,7 @@ mode="${2:-tag}"
 [ -n "$agent" ] || { echo "usage: $0 <agent> [--tag]" >&2; exit 2; }
 
 if [ "$agent" = "all" ]; then
-  for item in opencode claude codex qwen dsh gemini copilot pi kimi hermes agy qoder kiro; do
+  for item in opencode claude codex qwen dsh copilot pi kimi hermes qoder; do
     tag="$("$0" "$item" "$mode" 2>/dev/null || true)"
     printf '%-9s %s\n' "$item" "${tag:-<no supported public release feed>}"
   done
@@ -35,9 +35,16 @@ case "$agent" in
   kimi)    feed="${FEED_URL:-https://github.com/MoonshotAI/kimi-code/releases.atom}" ;;
   hermes)  feed="${FEED_URL:-https://github.com/NousResearch/hermes-agent/releases.atom}" ;;
   opencode) feed="${FEED_URL:-https://github.com/anomalyco/opencode/releases.atom}" ;;
-  agy|qoder|kiro)
+  agy|kiro)
     echo "agent '$agent' has no supported public GitHub release feed; use workflow_dispatch" >&2
     exit 3 ;;
+  qoder)
+    manifest="${QODER_MANIFEST_URL:-https://static.qoder.com.cn/qoder-cli-cn/channels/manifest.json}"
+    body="$(curl -fsSL --max-time 30 "$manifest")" || { echo "could not fetch $manifest" >&2; exit 1; }
+    latest="$(printf '%s' "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latest",""))' 2>/dev/null)"
+    [ -n "$latest" ] || { echo "no latest version in $manifest" >&2; exit 1; }
+    case "$latest" in *-canary*|*-nightly*|*-preview*|*-alpha*|*-beta*|*-rc*) echo "latest Qoder release is a prerelease ($latest)" >&2; exit 1 ;; esac
+    printf 'v%s\n' "${latest#v}"; exit 0 ;;
   *) echo "unknown agent '$agent'" >&2; exit 2 ;;
 esac
 

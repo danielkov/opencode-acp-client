@@ -29,6 +29,7 @@ describe('fresh 13-agent verification harness', () => {
     expect(runner).toContain('all|ALL');
     expect(runner).toContain('OAC_VERIFY_AGENTS="$AGENTS_LIST"');
     expect(read('scripts/check-agent-releases.sh')).toContain('GitHub releases atom');
+    expect(read('scripts/check-agent-releases.sh')).toContain('QODER_MANIFEST_URL');
   });
 
   it('defaults real-agent provider wiring to the DeepSeek official API', () => {

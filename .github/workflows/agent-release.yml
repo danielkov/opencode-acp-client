@@ -1,6 +1,6 @@
 name: agent release
 
-# Monitor upstream releases for the 13 real ACP agents. A new stable tag triggers the same
+# Monitor upstream releases for the 10 supported real ACP agents (kiro, agy, gemini are out of scope). A new stable tag triggers the same
 # fresh private matrix used by the local wrapper, for that agent only. The matrix uses the
 # repository secrets provider profile; no credential is committed or printed.
 #
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       agent:
-        description: 'agent to verify (claude,codex,qwen,dsh,gemini,copilot,pi,kimi,agy,qoder,kiro,hermes,all)'
+        description: 'agent to verify (claude,codex,qwen,dsh,copilot,pi,kimi,qoder,hermes,opencode,all)'
         required: false
         default: 'all'
       force:
@@ -45,7 +45,7 @@ jobs:
           FORCE_INPUT: ${{ github.event.inputs.force || false }}
         run: |
           set -euo pipefail
-          ALL="claude codex qwen dsh gemini copilot pi kimi agy qoder kiro hermes opencode"
+          ALL="claude codex qwen dsh copilot pi kimi qoder hermes opencode"
           python3 - "$AGENT_INPUT" "$FORCE_INPUT" "$ALL" <<'PY'
           import json, os, subprocess, sys
           agent_input, force, all_agents = sys.argv[1], sys.argv[2] == 'true', sys.argv[3].split()
