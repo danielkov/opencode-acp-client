@@ -229,6 +229,15 @@ export OPENCODE_BIN
 # private one. `OC` is the suites' documented override, so a private run must set it too; otherwise
 # the run proves things about an installation it claims not to use.
 export OC="$OPENCODE_BIN"
+# On Windows, codex-acp spawns the native codex.exe. Point it at the provisioned binary
+# explicitly; its own package resolution can resolve through a long path (or junction realpath)
+# and hit ENOENT even though the file exists.
+if [ "$(node -p 'process.platform')" = "win32" ]; then
+  CODEX_BUNDLE="$PREFIX/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
+  if [ -f "$CODEX_BUNDLE" ] && [ -z "${CODEX_PATH:-}" ]; then
+    export CODEX_PATH="$(cygpath -w "$CODEX_BUNDLE" 2>/dev/null || printf '%s' "$CODEX_BUNDLE")"
+  fi
+fi
 export OPENCODE_ACP_CLIENT_STATE="$RUN/state"
 export OPENCODE_ACP_CLIENT_SESSION_MAP="$RUN/state/sessions.json"
 export XDG_STATE_HOME="$RUN/xdg/state"
@@ -363,7 +372,18 @@ case "$SUITE" in
     fi ;;
   capabilities) bash "$ROOT/scripts/e2e-capabilities.sh" || SUITE_STATUS=$? ;;
   smoke)        bash "$ROOT/scripts/e2e-smoke.sh" || SUITE_STATUS=$? ;;
-  matrix)       node "$ROOT/scripts/e2e-matrix-real.mjs" --agents "$WANT" || SUITE_STATUS=$? ;;
+  matrix)
+    # The fresh prefix contains the exact opencode TUI. Discovery defaults to /tmp/oc-<version>
+    # (or C:/oc-<version> on Windows), which does not exist in a fresh run; pass the private
+    # binary explicitly so every platform tests the provisioned build.
+    if [ -z "${OPENCODE_TUI_VERSION_DIRS:-}" ]; then
+      TUI_VERSION="$(node -e 'const fs=require("node:fs"); const p=process.argv[1]; try { console.log(JSON.parse(fs.readFileSync(p, "utf8")).version); } catch { process.exit(1); }' "$PREFIX/node_modules/@opencode/cli/package.json" 2>/dev/null || true)"
+      if [ -n "$TUI_VERSION" ] && [ -n "${OPENCODE_BIN:-}" ] && [ -x "$OPENCODE_BIN" ]; then
+        export OPENCODE_TUI_VERSION_DIRS="$TUI_VERSION=$OPENCODE_BIN"
+        say "TUI        $TUI_VERSION ($OPENCODE_BIN)"
+      fi
+    fi
+    node "$ROOT/scripts/e2e-matrix-real.mjs" --agents "$WANT" || SUITE_STATUS=$? ;;
   agents)       bash "$ROOT/scripts/e2e-agent-matrix.sh" || SUITE_STATUS=$? ;;
   *) die "unknown suite '$SUITE' (gate|capabilities|smoke|matrix|agents)" ;;
 esac
