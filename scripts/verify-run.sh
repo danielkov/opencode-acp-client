@@ -229,6 +229,15 @@ export OPENCODE_BIN
 # private one. `OC` is the suites' documented override, so a private run must set it too; otherwise
 # the run proves things about an installation it claims not to use.
 export OC="$OPENCODE_BIN"
+# On Windows, codex-acp spawns the native codex.exe. Point it at the provisioned binary
+# explicitly; its own package resolution can resolve through a long path (or junction realpath)
+# and hit ENOENT even though the file exists.
+if [ "$(node -p 'process.platform')" = "win32" ]; then
+  CODEX_BUNDLE="$PREFIX/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
+  if [ -f "$CODEX_BUNDLE" ] && [ -z "${CODEX_PATH:-}" ]; then
+    export CODEX_PATH="$(cygpath -w "$CODEX_BUNDLE" 2>/dev/null || printf '%s' "$CODEX_BUNDLE")"
+  fi
+fi
 export OPENCODE_ACP_CLIENT_STATE="$RUN/state"
 export OPENCODE_ACP_CLIENT_SESSION_MAP="$RUN/state/sessions.json"
 export XDG_STATE_HOME="$RUN/xdg/state"
