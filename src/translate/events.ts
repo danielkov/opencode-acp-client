@@ -444,8 +444,12 @@ export class AcpTranslator {
 
   /** Called when a prompt starts: opens the assistant message for the turn. */
   beginTurn(record: SessionRecord): string {
-    // A fresh turn is neither cancelled nor interrupted until it says so.
+    // A fresh turn is neither cancelled nor interrupted until it says so, and any terminal
+    // outcome from the previous turn must not leak into the running turn's SessionInfo. A
+    // failed turn followed by a retry/continue otherwise stays `failed` in GET /api/session
+    // until the new turn ends, even while its reasoning/tool events are actively streaming.
     record.interruptRequested = false;
+    delete record.session.outcome;
     const messageId = this.state.newId('msg');
     const message: Message = {
       id: messageId,

@@ -27,6 +27,15 @@ function harness() {
 }
 
 describe('AcpTranslator', () => {
+  it('clears the previous terminal outcome when a new turn begins', () => {
+    const { translator, record } = harness();
+    translator.beginTurn(record);
+    translator.endTurn(record, { error: 'provider failed' });
+    expect(record.session.outcome).toBe('failed');
+    translator.beginTurn(record);
+    expect(record.session.outcome).toBeUndefined();
+  });
+
   it('learns the agent name when the translator was created before the agent', () => {
     // A turn that could not start renders its failure through a translator that has
     // no agent yet, so it reports the `acp` placeholder. Before a retry succeeds the
