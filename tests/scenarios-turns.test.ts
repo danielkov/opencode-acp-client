@@ -379,6 +379,29 @@ describe('attachments', () => {
     expect(JSON.stringify(await messages(url, session))).toContain('images:1');
   });
 
+  it('keeps user image attachments on the projected user message', async () => {
+    const url = await start('images');
+    const session = await createSession(url);
+    const response = await promptWith(url, session, {
+      text: 'what is this',
+      files: [{ data: PNG, mime: 'image/png', name: 'dot.png' }],
+    });
+    expect(response.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const listed = (await (await fetch(`${url}/api/session/${session}/message`)).json()) as {
+      data: Array<{ type: string; text?: string; files?: Array<{ data: string; mime: string; source: { type: string }; name?: string }> }>;
+    };
+    const user = listed.data.find((message) => message.type === 'user');
+    expect(user?.files).toEqual([
+      expect.objectContaining({
+        data: PNG,
+        mime: 'image/png',
+        source: { type: 'inline' },
+        name: 'dot.png',
+      }),
+    ]);
+  });
+
   it('drops the image, loudly, when the agent never advertised the capability', async () => {
     const url = await start('rich-turn'); // no promptCapabilities.image
     const session = await createSession(url);
@@ -699,6 +722,49 @@ describe('a follow-up sent while a turn runs (the TUI sends delivery: steer)', (
       const text = JSON.stringify(await messages(url, session));
       expect(text).toContain('follow up');
       expect(text).toContain('queued-reply');
+    } finally {
+      deferredRemovals.push(dir);
+    }
+  });
+
+  it('keeps attachments on a queued prompt until it is delivered', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'oac-queue-image-'));
+    const release = join(dir, 'release');
+    try {
+      const url = await start('images', {
+        FAKE_ACP_ECHO_PROMPT: '1',
+        FAKE_ACP_HOLD_ON: 'HOLD_ME',
+        FAKE_ACP_HOLD_RELEASE: release,
+      });
+      const session = await createSession(url);
+      const active = async (): Promise<Record<string, unknown>> =>
+        ((await (await fetch(`${url}/api/session/active`)).json()) as { data: Record<string, unknown> }).data;
+      const held = promptWith(url, session, { text: 'HOLD_ME' });
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline && (await active())[session] === undefined) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect((await active())[session]).toBeDefined();
+      const follow = await promptWith(url, session, {
+        id: 'msg_followup_image',
+        text: 'look at this image',
+        delivery: 'queue',
+        files: [{ data: PNG, mime: 'image/png', name: 'dot.png' }],
+      });
+      expect(follow.status).toBe(200);
+      // The queued message must remember its attachment, both for the transcript and for the
+      // eventual ACP prompt: only delivering the text silently loses the image after the turn.
+      const queued = (await (await fetch(`${url}/api/session/${session}/message/msg_followup_image`)).json()) as {
+        data: { files?: Array<{ data: string; mime: string; name?: string }> };
+      };
+      expect(queued.data.files?.[0]).toMatchObject({ data: PNG, mime: 'image/png', name: 'dot.png' });
+      writeFileSync(release, 'go');
+      await held;
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      const echoed = JSON.stringify(await messages(url, session));
+      expect(echoed).toContain('look at this image');
+      expect(echoed).toContain('mimeType');
+      expect(echoed).toContain('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==');
     } finally {
       deferredRemovals.push(dir);
     }

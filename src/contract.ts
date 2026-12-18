@@ -187,10 +187,22 @@ export interface ToolPart {
 
 export type Part = TextPart | ReasoningPart | ToolPart;
 
+/** A stored user attachment in the shape opencode's `Session.Message.User.files` expects. */
+export interface UserFileAttachment {
+  data: string;
+  mime: string;
+  source: { type: 'inline' } | { type: 'uri'; uri: string };
+  name?: string;
+  description?: string;
+  mention?: { start: number; end: number; text: string };
+}
+
 export interface Message {
   id: string;
   sessionID: string;
   role: 'user' | 'assistant';
+  /** User attachments; projected as `Session.Message.User.files` so clients can render thumbnails/files. */
+  files?: UserFileAttachment[];
   parentID?: string;
   time: { created: number; completed?: number };
   error?: { name: string; message: string };
@@ -258,7 +270,15 @@ export interface PromptBody {
    * until the wire was actually inspected). The bridge reads the file from
    * the URI and forwards image attachments as ACP image blocks.
    */
-  files?: Array<{ data?: string; uri?: string; mime?: string; name?: string }>;
+  files?: Array<{
+    data?: string;
+    uri?: string;
+    mime?: string;
+    name?: string;
+    description?: string;
+    source?: { type?: string; uri?: string };
+    mention?: { start: number; end: number; text: string };
+  }>;
   /**
    * Skill mentions. The picker sends the chosen id; the bridge inlines the skill's
    * content as the first text block of the ACP prompt, in the official toModelOutput

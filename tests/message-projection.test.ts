@@ -54,6 +54,21 @@ describe('projectMessage', () => {
     expect(projected.time).toEqual({ created: 1000 });
   });
 
+  it('keeps user attachment files on the projected message', () => {
+    const files = [
+      {
+        data: 'iVBORw0KGgo=',
+        mime: 'image/png',
+        source: { type: 'inline' as const },
+        name: 'dot.png',
+      },
+    ];
+    const projected = projectMessage(message('user'), [text('look')], context);
+    expect(projected.files).toBeUndefined();
+    const withFiles = projectMessage(message('user', { files }), [text('look')], context);
+    expect(withFiles.files).toEqual(files);
+  });
+
   it('makes an assistant turn a Session.Message.Assistant with content in order', () => {
     const projected = projectMessage(message('assistant'), [text('hi'), reasoning('hmm')], context);
     expect(projected).toMatchObject({
