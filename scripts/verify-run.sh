@@ -369,9 +369,9 @@ case "$SUITE" in
     # binary explicitly so every platform tests the provisioned build.
     if [ -z "${OPENCODE_TUI_VERSION_DIRS:-}" ]; then
       TUI_VERSION="$(node -e 'const fs=require("node:fs"); const p=process.argv[1]; try { console.log(JSON.parse(fs.readFileSync(p, "utf8")).version); } catch { process.exit(1); }' "$PREFIX/node_modules/@opencode/cli/package.json" 2>/dev/null || true)"
-      if [ -n "$TUI_VERSION" ] && [ -n "${OC_BIN:-}" ] && [ -x "$OC_BIN" ]; then
-        export OPENCODE_TUI_VERSION_DIRS="$TUI_VERSION=$OC_BIN"
-        say "TUI        $TUI_VERSION ($OC_BIN)"
+      if [ -n "$TUI_VERSION" ] && [ -n "${OPENCODE_BIN:-}" ] && [ -x "$OPENCODE_BIN" ]; then
+        export OPENCODE_TUI_VERSION_DIRS="$TUI_VERSION=$OPENCODE_BIN"
+        say "TUI        $TUI_VERSION ($OPENCODE_BIN)"
       fi
     fi
     node "$ROOT/scripts/e2e-matrix-real.mjs" --agents "$WANT" || SUITE_STATUS=$? ;;
