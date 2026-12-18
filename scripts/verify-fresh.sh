@@ -41,7 +41,13 @@ esac
 CACHE="${OAC_VERIFY_CACHE:-$HOME/.cache/oac-verify}"
 HOST_HOME="${OAC_VERIFY_HOST_HOME:-$HOME}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-RUN="${OAC_VERIFY_RUN:-$CACHE/run-fresh-$STAMP-$$}"
+# Windows: keep the run root short. The default cache path plus the full agent-key prefix plus
+# codex.exe / Hermes paths exceeded MAX_PATH and produced spawn ENOENT / Python path failures.
+if [ "$(node -p 'process.platform' 2>/dev/null || true)" = "win32" ]; then
+  RUN="${OAC_VERIFY_RUN:-C:/oac-fr-$STAMP-$$}"
+else
+  RUN="${OAC_VERIFY_RUN:-$CACHE/run-fresh-$STAMP-$$}"
+fi
 export OAC_VERIFY_CACHE="$RUN/cache"
 export OAC_VERIFY_RUN="$RUN/run"
 export OAC_VERIFY_KEEP="${OAC_VERIFY_KEEP:-0}"
