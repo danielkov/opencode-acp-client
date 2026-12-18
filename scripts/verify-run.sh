@@ -363,7 +363,18 @@ case "$SUITE" in
     fi ;;
   capabilities) bash "$ROOT/scripts/e2e-capabilities.sh" || SUITE_STATUS=$? ;;
   smoke)        bash "$ROOT/scripts/e2e-smoke.sh" || SUITE_STATUS=$? ;;
-  matrix)       node "$ROOT/scripts/e2e-matrix-real.mjs" --agents "$WANT" || SUITE_STATUS=$? ;;
+  matrix)
+    # The fresh prefix contains the exact opencode TUI. Discovery defaults to /tmp/oc-<version>
+    # (or C:/oc-<version> on Windows), which does not exist in a fresh run; pass the private
+    # binary explicitly so every platform tests the provisioned build.
+    if [ -z "${OPENCODE_TUI_VERSION_DIRS:-}" ]; then
+      TUI_VERSION="$(node -e 'const fs=require("node:fs"); const p=process.argv[1]; try { console.log(JSON.parse(fs.readFileSync(p, "utf8")).version); } catch { process.exit(1); }' "$PREFIX/node_modules/@opencode/cli/package.json" 2>/dev/null || true)"
+      if [ -n "$TUI_VERSION" ] && [ -n "${OC_BIN:-}" ] && [ -x "$OC_BIN" ]; then
+        export OPENCODE_TUI_VERSION_DIRS="$TUI_VERSION=$OC_BIN"
+        say "TUI        $TUI_VERSION ($OC_BIN)"
+      fi
+    fi
+    node "$ROOT/scripts/e2e-matrix-real.mjs" --agents "$WANT" || SUITE_STATUS=$? ;;
   agents)       bash "$ROOT/scripts/e2e-agent-matrix.sh" || SUITE_STATUS=$? ;;
   *) die "unknown suite '$SUITE' (gate|capabilities|smoke|matrix|agents)" ;;
 esac
