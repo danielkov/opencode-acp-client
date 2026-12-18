@@ -70,7 +70,7 @@ jobs:
 
   real-agent:
     needs: select
-    if: fromJSON(needs.select.outputs.matrix).include != null && length(fromJSON(needs.select.outputs.matrix).include) > 0
+    if: needs.select.outputs.matrix != '{"include": []}' && fromJSON(needs.select.outputs.matrix).include[0] != null
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
