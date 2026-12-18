@@ -229,6 +229,7 @@ export function projectMessage(
         .filter((part) => part.type === 'text')
         .map((part) => part.text)
         .join(''),
+      ...(message.files && message.files.length > 0 ? { files: message.files } : {}),
       // `Session.Message.User.time` refuses anything but `created`.
       time: { created: message.time.created },
     };
