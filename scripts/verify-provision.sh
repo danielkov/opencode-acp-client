@@ -118,6 +118,15 @@ NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
 PLATFORM="$(node -p 'process.platform')"
 ARCH="$(node -p 'process.arch')"
 
+# Windows vendor installers are PowerShell (.ps1); the POSIX install.sh entry points reject Windows.
+windows_vendor_install() {
+  local id="$1"
+  local winprefix
+  winprefix="$(cygpath -w "$PREFIX" 2>/dev/null || printf '%s' "$PREFIX")"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ROOT/scripts/verify-provision-windows.ps1" -Prefix "$winprefix" -Agents "$id" >"$PREFIX/$id-install.log" 2>&1 ||
+    { tail -20 "$PREFIX/$id-install.log" >&2; die "the $id installer failed"; }
+}
+
 # The package (and how to run it) for each agent id. A `node <entry>` form is used where the
 # package ships a library entry instead of a shim: measured, that is what the existing matrix does
 # too (it resolved `<prefix>/<pkg>/<entry>` and ran it with `process.execPath`).
@@ -248,6 +257,16 @@ for id in $WANT_INSTALLERS; do
   case " $WANT " in *" $id "*) ;; *) continue ;; esac
   case "$id" in
     kimi)
+      if [ "$PLATFORM" = "win32" ]; then
+        [ -x "$PREFIX/kimi/bin/kimi" ] && { say "kimi already installed"; continue; }
+        say "installing kimi (Windows PowerShell installer)"
+        windows_vendor_install kimi
+        if [ -x "$PREFIX/kimi/bin/kimi.exe" ] && [ ! -e "$PREFIX/kimi/bin/kimi" ]; then
+          printf '#!/bin/sh\nexec "%s/kimi/bin/kimi.exe" "$@"\n' "$PREFIX" >"$PREFIX/kimi/bin/kimi"
+          chmod +x "$PREFIX/kimi/bin/kimi"
+        fi
+        continue
+      fi
       [ -x "$PREFIX/kimi/bin/kimi" ] && { say "kimi already installed"; continue; }
       say "installing kimi (KIMI_INSTALL_DIR=$PREFIX/kimi)"
       curl -fsSL --max-time 60 https://code.kimi.com/kimi-code/install.sh -o "$PREFIX/kimi-install.sh" ||
@@ -258,6 +277,11 @@ for id in $WANT_INSTALLERS; do
         { tail -10 "$PREFIX/kimi-install.log" >&2; die "the kimi installer failed"; } ;;
     agy)
       [ -x "$PREFIX/antigravity/agy" ] && { say "agy already installed"; continue; }
+      if [ "$PLATFORM" = "win32" ]; then
+        say "installing agy (Windows PowerShell installer)"
+        windows_vendor_install agy
+        continue
+      fi
       say "installing agy (--dir $PREFIX/antigravity)"
       curl -fsSL --max-time 60 https://antigravity.google/cli/install.sh -o "$PREFIX/antigravity-install.sh" ||
         die "could not download the antigravity installer"
@@ -267,6 +291,11 @@ for id in $WANT_INSTALLERS; do
     qoder)
       [ -n "$(ls -1 "$PREFIX/qoder/home/.qoder-cn/bin/qoderclicn" 2>/dev/null)" ] &&
         { say "qoder already installed"; continue; }
+      if [ "$PLATFORM" = "win32" ]; then
+        say "installing qoder (Windows PowerShell installer)"
+        windows_vendor_install qoder
+        continue
+      fi
       say "installing qoder (HOME=$PREFIX/qoder/home)"
       curl -fsSL --max-time 60 https://qoder.cn/install -o "$PREFIX/qoder-install.sh" ||
         die "could not download the qoder installer"
@@ -287,6 +316,20 @@ for id in $WANT_INSTALLERS; do
         continue
       fi ;;
     kiro)
+      if [ "$PLATFORM" = "win32" ]; then
+        [ -x "$PREFIX/kiro/bin/kiro-cli" ] && { say "kiro already installed"; continue; }
+        say "installing kiro (Windows PowerShell installer)"
+        windows_vendor_install kiro
+        [ -x "$PREFIX/kiro/bin/kiro-cli" ] || {
+          found="$(find "$PREFIX/kiro" -type f -name 'kiro-cli.exe' 2>/dev/null | head -1)"
+          if [ -n "$found" ]; then
+            mkdir -p "$PREFIX/kiro/bin"
+            printf '#!/bin/sh\nexec "%s" "$@"\n' "$found" >"$PREFIX/kiro/bin/kiro-cli"
+            chmod +x "$PREFIX/kiro/bin/kiro-cli"
+          fi
+        }
+        continue
+      fi
       KIRO_SRC="$PREFIX/kiro/home/.local/bin/kiro-cli"
       # A previous run may have installed the binary but not the stable wrapper (or the wrapper may
       # have been removed during a cleanup); repair it instead of downloading 142 MB again.
@@ -343,6 +386,16 @@ EOF
       chmod +x "$PREFIX/kiro/bin/kiro-cli" ;;
     hermes)
       [ -x "$PREFIX/hermes/bin/hermes" ] && { say "hermes already installed"; continue; }
+      if [ "$PLATFORM" = "win32" ]; then
+        say "installing hermes (Windows npm package)"
+        mkdir -p "$PREFIX/hermes/bin" "$PREFIX/hermes/home"
+        npm_config_cache="$NPM_CACHE" npm install --prefix "$PREFIX" --no-audit --no-fund --prefer-offline --loglevel=error hermes-agent@latest >"$PREFIX/hermes-install.log" 2>&1 ||
+          { tail -20 "$PREFIX/hermes-install.log" >&2; die "the hermes npm installer failed"; }
+        [ -f "$PREFIX/node_modules/hermes-agent/bin/hermes.js" ] || die "hermes npm package produced no bin/hermes.js"
+        printf '#!/bin/sh\nexec node "%s/node_modules/hermes-agent/bin/hermes.js" "$@"\n' "$PREFIX" >"$PREFIX/hermes/bin/hermes"
+        chmod +x "$PREFIX/hermes/bin/hermes"
+        continue
+      fi
       command -v uv >/dev/null 2>&1 ||
         die "uv is required to install hermes privately (https://docs.astral.sh/uv/)"
       say "installing hermes (source checkout + ACP extra)"
