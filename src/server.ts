@@ -118,7 +118,7 @@ import { serviceDir } from './service.js';
 import { historyFromReplay } from './acp-replay.js';
 import type { HistoryEntry } from './acp-replay.js';
 import { projectMessage, specMessageId } from './project.js';
-import type { Message, TextPart } from './contract.js';
+import type { Message, TextPart, UserFileAttachment } from './contract.js';
 import { BridgeState, type SessionRecord } from './state.js';
 import {
   agentBindingKey,
@@ -4830,10 +4830,12 @@ export class BridgeServer {
       answer(inboxUser((existingUser as { time?: { created?: number } }).time?.created ?? Date.now()));
       return;
     }
+    const storedFiles = storedUserFiles(payload);
     const userMessage = {
       id: userId,
       sessionID: record.session.id,
       role: 'user' as const,
+      ...(storedFiles.length > 0 ? { files: storedFiles } : {}),
       time: { created: Date.now(), completed: Date.now() },
     };
     this.state.addMessage(record, userMessage);
@@ -4875,6 +4877,7 @@ export class BridgeServer {
         sessionID: record.session.id,
         inboxID: userId,
         text: promptText,
+        ...(payload.files && payload.files.length > 0 ? { files: payload.files } : {}),
         delivery,
         createdAt: userMessage.time.created,
       });
@@ -5093,9 +5096,10 @@ export class BridgeServer {
         translator.beginTurn(record);
         startedTurn = true;
         ranTurn = true;
-        const result = await this.runPrompt(agent, acpSessionId, [
-          { type: 'text', text: ready.text },
-        ]);
+        const queuedBlocks = [
+          ...promptParts({ text: ready.text, ...(ready.files && ready.files.length > 0 ? { files: ready.files } : {}) }),
+        ];
+        const result = await this.runPrompt(agent, acpSessionId, queuedBlocks);
         translator.recordPromptUsage(record, (result as { usage?: unknown } | undefined)?.usage);
         translator.endTurn(record, turnOutcome(result, record));
       } catch (err) {
@@ -8608,6 +8612,8 @@ interface InboxEntry {
   inboxID: string;
   text: string;
   delivery: 'steer' | 'queue';
+  /** Attachments retained until delivery; ACP supports images and resource links, not text-only files. */
+  files?: PromptBody['files'];
   /** Stable creation time for SessionInbox.User.time.{created}/timeCreated. */
   createdAt?: number;
 }
@@ -9324,6 +9330,79 @@ function isForwardableAttachment(file: { data?: string; uri?: string; mime?: str
   if (typeof file.data === 'string' && file.data && /^image\//i.test(mime)) return true;
   if (typeof file.uri === 'string' && file.uri.startsWith('file://')) return true;
   return false;
+}
+
+/**
+ * Canonical user attachments stored on a user message and projected back as
+ * `Session.Message.User.files`. The TUI/Web UI use that field for image
+ * thumbnails and attachment cards; keeping only the text lines leaves the
+ * "Attached file: /tmp/…" path visible after every reload.
+ */
+export function storedUserFiles(payload: PromptBody): UserFileAttachment[] {
+  const result: UserFileAttachment[] = [];
+  for (const file of payload.files ?? []) {
+    const name = file.name ?? file.mime ?? 'attachment';
+    const inputMime = file.mime ?? '';
+    const makeSource = (): UserFileAttachment['source'] => ({ type: 'inline' });
+    try {
+      if (typeof file.data === 'string' && file.data) {
+        result.push({
+          data: file.data,
+          mime: inputMime || guessImageMime(name),
+          source: makeSource(),
+          name: file.name,
+          ...(file.description !== undefined ? { description: file.description } : {}),
+          ...(file.mention !== undefined ? { mention: file.mention } : {}),
+        });
+        continue;
+      }
+      if (typeof file.uri === 'string' && file.uri.startsWith('data:')) {
+        const match = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(file.uri);
+        if (match) {
+          const mime = inputMime || match[1] || guessImageMime(name);
+          const data = match[2] ? match[3]! : Buffer.from(decodeURIComponent(match[3]!)).toString('base64');
+          result.push({
+            data,
+            mime,
+            source: makeSource(),
+            name: file.name,
+            ...(file.description !== undefined ? { description: file.description } : {}),
+            ...(file.mention !== undefined ? { mention: file.mention } : {}),
+          });
+          continue;
+        }
+      }
+      if (typeof file.uri === 'string' && file.uri.startsWith('file://')) {
+        const absolute = fileURLToPath(file.uri);
+        const bytes = readFileSync(absolute);
+        const looksImage = /^image\//i.test(inputMime) || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name);
+        if (looksImage) {
+          result.push({
+            data: bytes.toString('base64'),
+            mime: inputMime || guessImageMime(name),
+            source: makeSource(),
+            name: file.name,
+            ...(file.description !== undefined ? { description: file.description } : {}),
+            ...(file.mention !== undefined ? { mention: file.mention } : {}),
+          });
+          continue;
+        }
+        // Non-image file:// references stay as URI-sourced canonical entries; the UI can
+        // render a file card without needing their bytes in the transcript.
+        result.push({
+          data: '',
+          mime: inputMime || 'application/octet-stream',
+          source: { type: 'uri', uri: file.uri },
+          name: file.name,
+          ...(file.description !== undefined ? { description: file.description } : {}),
+          ...(file.mention !== undefined ? { mention: file.mention } : {}),
+        });
+      }
+    } catch {
+      // An unreadable attachment must not fail the prompt; promptParts already logs it.
+    }
+  }
+  return result;
 }
 
 /** Accept the `parts` array, a bare `text` field, and the TUI's `files`. */
