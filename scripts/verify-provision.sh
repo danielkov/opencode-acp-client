@@ -261,8 +261,10 @@ for id in $WANT_INSTALLERS; do
         [ -x "$PREFIX/kimi/bin/kimi" ] && { say "kimi already installed"; continue; }
         say "installing kimi (Windows PowerShell installer)"
         windows_vendor_install kimi
-        if [ -x "$PREFIX/kimi/bin/kimi.exe" ] && [ ! -e "$PREFIX/kimi/bin/kimi" ]; then
-          printf '#!/bin/sh\nexec "%s/kimi/bin/kimi.exe" "$@"\n' "$PREFIX" >"$PREFIX/kimi/bin/kimi"
+        KIMI_EXE="$PREFIX/kimi/bin/kimi.exe"
+        [ -x "$KIMI_EXE" ] || KIMI_EXE="$PREFIX/kimi/bin/bin/kimi.exe"
+        if [ -x "$KIMI_EXE" ] && [ ! -e "$PREFIX/kimi/bin/kimi" ]; then
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$KIMI_EXE" >"$PREFIX/kimi/bin/kimi"
           chmod +x "$PREFIX/kimi/bin/kimi"
         fi
         continue

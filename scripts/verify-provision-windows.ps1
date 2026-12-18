@@ -20,7 +20,7 @@ function Fetch([string]$url, [string]$path) {
 
 if ($wanted.ContainsKey("kimi")) {
   Fetch "https://code.kimi.com/kimi-code/install.ps1" (Join-Path $tmp "kimi-install.ps1")
-  $env:KIMI_INSTALL_DIR = Join-Path $Prefix "kimi\bin"
+  $env:KIMI_INSTALL_DIR = Join-Path $Prefix "kimi"
   $env:KIMI_CODE_HOME = Join-Path $Prefix "kimi\home"
   & (Join-Path $tmp "kimi-install.ps1")
   if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "kimi installer failed (exit $LASTEXITCODE)" }
